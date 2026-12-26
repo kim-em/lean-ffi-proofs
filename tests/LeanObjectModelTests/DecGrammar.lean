@@ -340,12 +340,12 @@ private abbrev A : AddrProfile := .aarch64_va48
 and pending, its bytes `rd`, no object. -/
 def pre (o : Obj) (rd : ByteReader) : RunState :=
   ⟨⟨⟨fun _ => none, [(0x40, o.extent)], []⟩, rd, fun _ => 0, [], [], [], [(0x40, o.extent)], [], [], []⟩,
-    fun _ => 0, fun _ => False, fun _ => False⟩
+    fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 /-- After it: `o` published, the call holding its one reference. -/
 def post (o : Obj) (rd : ByteReader) : RunState :=
   ⟨⟨(pre o rd).g.V.publish 0x40 o, rd, single 0x40, [], [], [], [], [], [], []⟩,
-    single 0x40, fun _ => False, fun _ => False⟩
+    single 0x40, fun _ => False, fun _ => False, none⟩
 
 /-- The adoption, an allocator step, for any fresh well-formed
 count-1 object with no references and an allocation's header. -/

@@ -49,6 +49,13 @@ one reference of three (`st`, `g`):
   `lean_dec_ref_cold` (`coldF`): the step erases the record, lowers `held`
   by one and leaves `mine` as it is; the same state without the record
   has no `final` step.
+- **No release step at an open window of the call's** (`not_checkR_win`,
+  `not_checkR_opens`, `not_checkR_closes`, GETWIN-2): each arm runs with
+  the call's window closed before and after it (`noWin`, `callWin`); the
+  tests above run with it closed (`noWin` by `rfl`). Without the closed
+  window as a premise, each availability lemma is false
+  (`check_avail_needs_noWin`, `commit_avail_needs_noWin`,
+  `final_avail_needs_noWin`).
 -/
 
 namespace LeanObjectModelTests.OwnRel
@@ -68,7 +75,7 @@ def g (rc : Int) (pend : List PendingOp) : GState :=
   ⟨Vw rc gx, rdR rc, heldOf [(0x40, 3)], [], [], [], [], [], [], pend⟩
 
 /-- A state with the call holding `m`. -/
-def st (g : GState) (m : Nat → Nat) : RunState := ⟨g, m, fun _ => False, fun _ => False⟩
+def st (g : GState) (m : Nat → Nat) : RunState := ⟨g, m, fun _ => False, fun _ => False, none⟩
 
 /-- The call's one reference to the box. -/
 def m₀ : Nat → Nat := heldOf [(0x40, 1)]
@@ -106,11 +113,12 @@ theorem inv_commitR : (gR SD 2 [.release 0 0x40]).Inv :=
 /-- **The call's check at `LEAN_RC_STICKY_DROP + 1`**: the test passes. -/
 theorem checkR : OwnRel A 0 hf [] (.check 0x40 (SD + 1)) (fun _ => 0) (fun _ => 0)
     (st (gR (SD + 1) 1 []) m₀)
-    ⟨{ gR (SD + 1) 1 [] with pend := [.release 0 0x40] }, m₁, fun _ => False, fun _ => False⟩ :=
+    ⟨{ gR (SD + 1) 1 [] with pend := [.release 0 0x40] }, m₁,
+        fun _ => False, fun _ => False, none⟩ :=
   OwnRel.check_avail (o := RelySteps.box (SD + 1)) (by decide) (by simp [GState.releasers, st, gR])
     List.not_mem_nil rfl (countWord_Vw (SD + 1) gx gx_extent (by unfold RcRange; decide))
     (by decide) (by decide) (by decide) (.root (.inl (by simp [st, m₀, heldOf])))
-    (GState.callIdle_nil rfl) (fun _ _ => List.not_mem_nil)
+    (GState.callIdle_nil rfl) (fun _ _ => List.not_mem_nil) rfl
 
 /-- The check's index is the count its test read. -/
 theorem checkR_read : ∃ o, (gR (SD + 1) 1 []).V.heap 0x40 = some o ∧ o.1.rc = SD + 1 :=
@@ -145,11 +153,11 @@ theorem commitR : OwnRel A 0 hf [] (.commit 0x40) (single 0x40) (fun _ => 0)
     ⟨{ gR SD 2 [.release 0 0x40] with V := Vw (SD + 1) gx, rd := setRcBytes (rdR SD) (SD + 1),
                                       held := (fun q => heldOf [(0x40, 2)] q - single 0x40 q),
                                       pend := [] },
-      m₁, fun _ => False, fun _ => False⟩ :=
+      m₁, fun _ => False, fun _ => False, none⟩ :=
   OwnRel.commit_avail (o := RelySteps.box SD) (List.mem_singleton_self _) (by decide)
     List.not_mem_nil rfl (by decide) (by decide)
     (countWord_Vw SD gx gx_extent (by unfold RcRange; decide))
-    (apart_Vw _ _ gx_extent) updR (GState.callIdle_nil rfl)
+    (apart_Vw _ _ gx_extent) updR (GState.callIdle_nil rfl) rfl
 
 /-- The landing records no skip: the ledger is the one before it. -/
 theorem commitR_ledger :
@@ -242,12 +250,12 @@ theorem not_closed_del :
 theorem check_stale : OwnRel A 0 hf [] (.check 0x40 (-4)) (fun _ => 0) (fun _ => 0)
     (st (g (-4) [.staleCheck 0 0x40]) m₀)
     ⟨{ g (-4) [.staleCheck 0 0x40] with pend := [.release 0 0x40, .staleCheck 0 0x40] }, m₁,
-      fun _ => False, fun _ => False⟩ :=
+      fun _ => False, fun _ => False, none⟩ :=
   OwnRel.check_avail (o := RelySteps.box (-4)) (by decide)
     (by simp [GState.releasers, st, g, PendingOp.releaser?]) List.not_mem_nil rfl
     (countWord_Vw (-4) gx gx_extent (by unfold RcRange; decide)) (by decide) (by decide)
     (by decide) (.root (.inl (by simp [st, m₀, heldOf]))) (GState.callIdle_nil rfl)
-    (fun _ _ => List.not_mem_nil)
+    (fun _ _ => List.not_mem_nil) rfl
 
 /-- **That check fails `seqCheck`**: the increment check's count stays. -/
 theorem stale_rejected :
@@ -260,27 +268,27 @@ theorem stale_rejected :
 /-- **An edge opening the call's release breaks `RelFrame`.** -/
 theorem frame_open :
     ¬ RelFrame 0 (st (g (-4) []) m₀)
-      ⟨{ g (-4) [] with pend := [.release 0 0x40] }, m₁, fun _ => False, fun _ => False⟩ :=
+      ⟨{ g (-4) [] with pend := [.release 0 0x40] }, m₁, fun _ => False, fun _ => False, none⟩ :=
   RelFrame.not_open rfl
 
 /-- **An edge spending the call's release breaks `RelFrame`.** -/
 theorem frame_spend :
     ¬ RelFrame 0 (st (g (-4) [.release 0 0x40]) m₁)
-      ⟨{ g (-3) [.release 0 0x40] with pend := [] }, m₁, fun _ => False, fun _ => False⟩ :=
+      ⟨{ g (-3) [.release 0 0x40] with pend := [] }, m₁, fun _ => False, fun _ => False, none⟩ :=
   RelFrame.not_spend (List.mem_singleton_self _) rfl
 
 /-- **An edge starting a deletion that releases for the call breaks
 `RelFrame`.** -/
 theorem frame_delTag :
     ¬ RelFrame 0 (st (g (-4) []) m₀)
-      ⟨{ g (-4) [] with dels := [⟨none, [], some (0, 0x40)⟩] }, m₀, fun _ => False, fun _ => False⟩ :=
+      ⟨{ g (-4) [] with dels := [⟨none, [], some (0, 0x40)⟩] }, m₀, fun _ => False, fun _ => False, none⟩ :=
   RelFrame.not_delTag (d := ⟨none, [], some (0, 0x40)⟩) rfl rfl
 
 /-- **An edge tagging a failed marking's cleanup to release for the call
 breaks `RelFrame`.** -/
 theorem frame_markTag (r : Marking) (hr : r.rel = some (0, 0x40)) :
     ¬ RelFrame 0 (st (g (-4) []) m₀)
-      ⟨{ g (-4) [] with marks := [r] }, m₀, fun _ => False, fun _ => False⟩ :=
+      ⟨{ g (-4) [] with marks := [r] }, m₀, fun _ => False, fun _ => False, none⟩ :=
   RelFrame.not_markTag hr rfl
 
 /-- A failed marking with no cleanup release yet. -/
@@ -291,7 +299,7 @@ call breaks `RelFrame`** (`DelStep.scanCheck`'s shape). -/
 theorem frame_delSet :
     ¬ RelFrame 0 (st { g (-4) [] with dels := [⟨some (0x50, 0), [], none⟩] } m₀)
       ⟨{ g (-4) [] with dels := [⟨some (0x50, 0), [], none⟩].set 0 ⟨some (0x50, 0), [], some (0, 0x40)⟩ },
-        m₀, fun _ => False, fun _ => False⟩ :=
+        m₀, fun _ => False, fun _ => False, none⟩ :=
   RelFrame.not_delSet (i := 0) rfl (by simp) rfl rfl
 
 /-- **An edge tagging an existing failed marking's cleanup in place to
@@ -300,7 +308,7 @@ shape). -/
 theorem frame_markSet :
     ¬ RelFrame 0 (st { g (-4) [] with marks := [rM] } m₀)
       ⟨{ g (-4) [] with marks := [rM].set 0 { rM with rel := some (0, 0x40) } },
-        m₀, fun _ => False, fun _ => False⟩ :=
+        m₀, fun _ => False, fun _ => False, none⟩ :=
   RelFrame.not_markSet (i := 0) rfl (by simp [rM]) rfl rfl
 
 /-! ## The final landing -/
@@ -386,17 +394,17 @@ theorem coldF (rd : ByteReader) : DecRefCold 0x40 VF rd (.ok (VF', rd)) :=
 
 /-- The call's record in flight, the call holding nothing. -/
 def sF (rd : ByteReader) (pend : List PendingOp) : RunState :=
-  ⟨⟨VF, rd, heldF, [], [], [], [], [], [], pend⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+  ⟨⟨VF, rd, heldF, [], [], [], [], [], [], pend⟩, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 /-- **The final landing**: the record erased, `held` one lower, `mine` as
 it is, the box freed. -/
 theorem final_ok : ∃ rd, VF.WF A rd ∧ ∃ L₂, OwnRel A 0 hf [] (.final 0x40) (single 0x40) (fun _ => 0)
     (sF rd [.release 0 0x40])
     ⟨{ (sF rd [.release 0 0x40]).g with V := VF', rd := rd, held := (fun q => heldF q - single 0x40 q),
-                                        L := [] ++ L₂, pend := [] }, fun _ => 0, fun _ => False, fun _ => False⟩ := by
+                                        L := [] ++ L₂, pend := [] }, fun _ => 0, fun _ => False, fun _ => False, none⟩ := by
   obtain ⟨rd, hV⟩ := wfF
   exact ⟨rd, hV, OwnRel.final_avail (o := RelySteps.box (-1)) (List.mem_singleton_self _) rfl
-    (by decide) (preF hV) (coldF rd) (GState.callIdle_nil rfl)⟩
+    (by decide) (preF hV) (coldF rd) (GState.callIdle_nil rfl) rfl⟩
 
 /-- **Without the record, no final landing**, the domain and the outcome
 as they are. -/
@@ -406,5 +414,124 @@ theorem final_no_rec {rd : ByteReader} {c p : Nat → Nat} {s₁ : RunState} :
   simp [sF] at this
 
 end Final
+
+/-! ## The call's window across a release step (`OwnRel`'s `noWin`) -/
+
+/-- **No release step runs at an open window of the call's**
+(`OwnRel.callWin_none`): `checkR`'s check, from and to states naming the
+call's window on `0x500`, is no `OwnRel` step. -/
+theorem not_checkR_win : ¬ OwnRel A 0 hf [] (.check 0x40 (SD + 1)) (fun _ => 0) (fun _ => 0)
+    { st (gR (SD + 1) 1 []) m₀ with callWin := some 0x500 }
+    ⟨{ gR (SD + 1) 1 [] with pend := [.release 0 0x40] }, m₁,
+        fun _ => False, fun _ => False, some 0x500⟩ := fun h => by
+  have h0 := h.callWin_none.1
+  cases h0
+
+/-- **No release step opens a window of the call's** (`OwnRel.callWin_eq`):
+`checkR`'s check to a state naming a window is no `OwnRel` step. -/
+theorem not_checkR_opens : ¬ OwnRel A 0 hf [] (.check 0x40 (SD + 1)) (fun _ => 0) (fun _ => 0)
+    (st (gR (SD + 1) 1 []) m₀)
+    ⟨{ gR (SD + 1) 1 [] with pend := [.release 0 0x40] }, m₁,
+        fun _ => False, fun _ => False, some 0x500⟩ := fun h => by
+  have := h.callWin_eq
+  simp [st] at this
+
+/-- **No release step closes a window of the call's.** -/
+theorem not_checkR_closes : ¬ OwnRel A 0 hf [] (.check 0x40 (SD + 1)) (fun _ => 0) (fun _ => 0)
+    { st (gR (SD + 1) 1 []) m₀ with callWin := some 0x500 }
+    ⟨{ gR (SD + 1) 1 [] with pend := [.release 0 0x40] }, m₁,
+        fun _ => False, fun _ => False, none⟩ := fun h => by
+  have := h.callWin_eq
+  simp at this
+
+/-! ## The availability lemmas' window premise
+
+Each of `OwnRel.check_avail`, `commit_avail` and `final_avail` takes the
+call's window closed (`noWin`). Without it each is false: at its test's
+state with the call's window open on `0x500`, every other premise holds,
+discharged as the test discharges it (none reads the window), and no
+release step leaves that state (`OwnRel.callWin_none`). -/
+
+/-- **`OwnRel.check_avail` needs `noWin`.** -/
+theorem check_avail_needs_noWin :
+    ¬ ∀ {s : RunState} {a : Nat} {o : Obj}, 0 < threadBound → 0 ∉ s.g.releasers → a ∉ s.g.D →
+      s.g.V.heap a = some o → CountWordAt A s.g.V s.g.rd a → Layout.rcStickyDrop < o.1.rc →
+      o.1.rc < 0 → 1 ≤ s.mine a → CallAccessible hf s a → s.g.CallIdle →
+      (∀ w ∈ s.g.writers, w.dst ∉ ([] : List Nat)) →
+      OwnRel A 0 hf [] (.check a o.1.rc) (fun _ => 0) (fun _ => 0) s
+        ⟨{ s.g with pend := .release 0 a :: s.g.pend }, fun q => s.mine q - single a q,
+          s.mineTok, s.hfTok, s.callWin⟩ := fun h => by
+  have h1 := h (s := { st (gR (SD + 1) 1 []) m₀ with callWin := some 0x500 }) (a := 0x40)
+    (o := RelySteps.box (SD + 1)) (by decide) (by simp [GState.releasers, st, gR])
+    List.not_mem_nil rfl (countWord_Vw (SD + 1) gx gx_extent (by unfold RcRange; decide))
+    (by decide) (by decide) (by decide) (.root (.inl (by simp [st, m₀, heldOf])))
+    (GState.callIdle_nil rfl) (fun _ _ => List.not_mem_nil)
+  have h0 := h1.callWin_none.1
+  cases h0
+
+/-- **`SeqR.open_progress` needs `noWin`**: main's statement fails at
+`check_avail_needs_noWin`'s state. Every premise holds (no release of the
+thread in flight, no writer, no increment check), but the one-step stretch
+it concludes would open with `OwnRel`'s check (`SeqR.head_check`), which
+starts at no open window (`OwnRel.callWin_none`). Main's anonymous
+constructor for the endpoint has four fields; the witness covers every
+completion by a token `cw`, as `MainTextWitness.eq_mk_needs_h14` does. -/
+theorem open_progress_needs_noWin (cw : Option Nat) :
+    ¬ ∀ {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} {tid : Nat} {hf : Nat → Nat} {W : List Nat}
+      {s : RunState} {a : Nat} {rcT : Int} {o : Obj}, ∀ (t : Bool), tid < threadBound →
+      tid ∉ s.g.releasers → a ∉ s.g.D → s.g.V.heap a = some o →
+      o.1.rc = rcT → CountWordAt A s.g.V s.g.rd a → Layout.rcStickyDrop < rcT →
+      rcT < 0 → 1 ≤ s.mine a → s.g.CallIdle →
+      (∀ w ∈ s.g.writers, w.dst ∉ W) →
+      (∀ b, s.g.pend.count (.staleCheck tid b) = 0) →
+      SeqR A Ψ Q₀ Q P tid hf W .idle s
+        [⟨true, fun _ => 0, fun _ => 0, ⟨{ s.g with pend := .release tid a :: s.g.pend },
+          fun q => s.mine q - single a q, s.mineTok, s.hfTok, cw⟩⟩] (.rel a rcT t) :=
+  fun h => by
+  have h1 := h (Ψ := []) (Q₀ := fun _ => False) (Q := fun _ => False) (P := fun _ => False)
+    (tid := 0) (hf := hf) (W := []) (s := { st (gR (SD + 1) 1 []) m₀ with callWin := some 0x500 })
+    (a := 0x40) (rcT := SD + 1) (o := RelySteps.box (SD + 1)) false (by decide)
+    (by simp [GState.releasers, st, gR]) List.not_mem_nil rfl rfl
+    (countWord_Vw (SD + 1) gx gx_extent (by unfold RcRange; decide))
+    (by decide) (by decide) (by decide) (GState.callIdle_nil rfl) (fun _ _ => List.not_mem_nil)
+    (fun _ => rfl)
+  have h2 := (SeqR.head_check h1 (fun _ h => absurd h List.not_mem_nil)).1
+  have h0 := h2.callWin_none.1
+  cases h0
+
+/-- **`OwnRel.commit_avail` needs `noWin`.** -/
+theorem commit_avail_needs_noWin :
+    ¬ ∀ {s : RunState} {a : Nat} {o : Obj} {V' : AllocView} {rd' : ByteReader},
+      .release 0 a ∈ s.g.pend → 1 ≤ s.g.held a → a ∉ s.g.D → s.g.V.heap a = some o →
+      Layout.rcStuckSt < o.1.rc → o.1.rc < -1 → CountWordAt A s.g.V s.g.rd a →
+      s.g.V.CountApart a → RcUpdate (fun rc => rc + 1) a s.g.V s.g.rd V' rd' → s.g.CallIdle →
+      OwnRel A 0 hf [] (.commit a) (single a) (fun _ => 0) s
+        ⟨{ s.g with V := V', rd := rd', held := (fun q => s.g.held q - single a q),
+                    pend := s.g.pend.erase (.release 0 a) }, s.mine, s.mineTok, s.hfTok,
+          s.callWin⟩ := fun h => by
+  have h1 := h (s := { st (gR SD 2 [.release 0 0x40]) m₁ with callWin := some 0x500 }) (a := 0x40)
+    (o := RelySteps.box SD) (List.mem_singleton_self _) (by decide)
+    List.not_mem_nil rfl (by decide) (by decide)
+    (countWord_Vw SD gx gx_extent (by unfold RcRange; decide))
+    (apart_Vw _ _ gx_extent) updR (GState.callIdle_nil rfl)
+  have h0 := h1.callWin_none.1
+  cases h0
+
+/-- **`OwnRel.final_avail` needs `noWin`.** -/
+theorem final_avail_needs_noWin :
+    ¬ ∀ {s : RunState} {a : Nat} {o : Obj} {V' : AllocView} {rd' : ByteReader},
+      .release 0 a ∈ s.g.pend → s.g.V.heap a = some o → o.1.rc = -1 →
+      DropPreGlobal A s.g.held (single a) s.g.L s.g.D a s.g.V s.g.rd →
+      DecRefCold a s.g.V s.g.rd (.ok (V', rd')) → s.g.CallIdle →
+      ∃ L₂, OwnRel A 0 hf [] (.final a) (single a) (fun _ => 0) s
+        ⟨{ s.g with V := V', rd := rd', held := (fun q => s.g.held q - single a q),
+                    L := s.g.L ++ L₂, pend := s.g.pend.erase (.release 0 a) }, s.mine, s.mineTok,
+          s.hfTok, s.callWin⟩ := fun h => by
+  obtain ⟨rd, hV⟩ := Final.wfF
+  obtain ⟨_, h1⟩ := h (s := { Final.sF rd [.release 0 0x40] with callWin := some 0x500 }) (a := 0x40)
+    (o := RelySteps.box (-1)) (List.mem_singleton_self _) rfl (by decide) (Final.preF hV) (Final.coldF rd)
+    (GState.callIdle_nil rfl)
+  have h0 := h1.callWin_none.1
+  cases h0
 
 end LeanObjectModelTests.OwnRel

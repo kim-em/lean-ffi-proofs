@@ -203,17 +203,17 @@ def W₂ : AllocView := { σ.g.V with heap := σ.g.V.heap.markRc [0x40] markMtRc
 
 def rdW : ByteReader := writeBytes rd 0x40 (rcBytes (markMtRc 1))
 
-def n₁ : RunState := ⟨⟨V, rd, held, [], [], [], [], [], [r0], []⟩, σ.mine, σ.mineTok, σ.hfTok⟩
+def n₁ : RunState := ⟨⟨V, rd, held, [], [], [], [], [], [r0], []⟩, σ.mine, σ.mineTok, σ.hfTok, σ.callWin⟩
 
 def n₂ : RunState :=
   ⟨⟨W₂, rdW, held, [] ++ markResetLedger σ.g.V.heap S held [] (wt1.done.drop r0.done.length),
-      [], [], [], [], [wr1], []⟩, σ.mine, σ.mineTok, σ.hfTok⟩
+      [], [], [], [], [wr1], []⟩, σ.mine, σ.mineTok, σ.hfTok, σ.callWin⟩
 
 def n₃ : RunState :=
   ⟨⟨W₂, rdW, held, n₂.g.L ++ markResetLedger W₂.heap S held n₂.g.L (wt2.done.drop wr1.done.length),
-      [], [], [], [], [wr2], []⟩, σ.mine, σ.mineTok, σ.hfTok⟩
+      [], [], [], [], [wr2], []⟩, σ.mine, σ.mineTok, σ.hfTok, σ.callWin⟩
 
-def n₄ : RunState := ⟨⟨W₂, rdW, held, n₃.g.L, [], [], [], [], [], []⟩, σ.mine, σ.mineTok, σ.hfTok⟩
+def n₄ : RunState := ⟨⟨W₂, rdW, held, n₃.g.L, [], [], [], [], [], []⟩, σ.mine, σ.mineTok, σ.hfTok, σ.callWin⟩
 
 /-- `T` after the walk, unforced: `markMtRc 1 = -1`. -/
 def T₂ : Obj := (tHdr₂, .sealed .thunk 24 [0, 0x80])

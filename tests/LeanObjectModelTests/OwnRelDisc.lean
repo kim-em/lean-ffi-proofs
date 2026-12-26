@@ -103,6 +103,7 @@ theorem pendWF_R (rc : Int) (n : Nat) : (gR rc n [.release 0 0x40]).PendingWF :=
 /-- **The discipline at the check's source**: the call holds the box's one
 reference, `gx`'s persistent slot the box's edge. -/
 theorem discC : Discipline (fun _ => False) hf (st (gR (SD + 1) 1 []) m₀) where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := inv_checkR
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show m₀ q + 0 ≤ heldOf [(0x40, 1)] q
@@ -136,8 +137,9 @@ theorem discC : Discipline (fun _ => False) hf (st (gR (SD + 1) 1 []) m₀) wher
 /-- **The discipline after the check**, the call's reference parked
 (`OwnRel.check_disc` on `checkR`). -/
 theorem disc_checkR : DisciplineS (fun _ => False) (fun _ => False) hf []
-    ⟨{ gR (SD + 1) 1 [] with pend := [.release 0 0x40] }, m₁, fun _ => False, fun _ => False⟩ :=
-  checkR.check_disc (DisciplineS.iff_nil.mpr discC)
+    ⟨{ gR (SD + 1) 1 [] with pend := [.release 0 0x40] }, m₁,
+        fun _ => False, fun _ => False, none⟩ :=
+  checkR.check_disc ((DisciplineS.iff_nil rfl).mpr discC)
 
 /-! ## The nonfinal landing -/
 
@@ -149,6 +151,7 @@ theorem m₁_le (n : Nat) (hn : 1 ≤ n) (q : Nat) : m₁ q + single 0x40 q ≤ 
 /-- **The discipline at the landing's source**: the call's record parks
 one of the box's two references, the call holding none. -/
 theorem discL : Discipline (fun _ => False) hf (st (gR SD 2 [.release 0 0x40]) m₁) where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := inv_commitR
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     have := m₁_le 2 (by decide) q
@@ -185,8 +188,8 @@ theorem disc_commitR : DisciplineS (fun _ => False) (fun _ => False) hf []
     ⟨{ gR SD 2 [.release 0 0x40] with V := Vw (SD + 1) gx, rd := setRcBytes (rdR SD) (SD + 1),
                                       held := (fun q => heldOf [(0x40, 2)] q - single 0x40 q),
                                       pend := [] },
-      m₁, fun _ => False, fun _ => False⟩ :=
-  commitR.commit_disc (DisciplineS.iff_nil.mpr discL)
+      m₁, fun _ => False, fun _ => False, none⟩ :=
+  commitR.commit_disc ((DisciplineS.iff_nil rfl).mpr discL)
 
 /-! ## The whole drop at `LEAN_RC_STICKY_DROP` -/
 
@@ -197,6 +200,7 @@ theorem invW : (gR SD 2 []).Inv :=
 /-- **The discipline at the whole drop's source**: the call holds one of
 the box's two references. -/
 theorem discW : Discipline (fun _ => False) hf (st (gR SD 2 []) m₀) where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := invW
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show m₀ q + 0 ≤ heldOf [(0x40, 2)] q
@@ -255,7 +259,7 @@ theorem inv_gW' : gW'.Inv := by
 consumed. -/
 theorem whole_ownStep : OwnStepS A [] (fun _ => False) (fun _ => False) 0
     (fun d => d ∈ ([] : List Nat) ∨ d ∈ (st (gR SD 2 []) m₀).g.callW [] gW') hf (single 0x40)
-    (fun _ => 0) (st (gR SD 2 []) m₀) ⟨gW', m₁, fun _ => False, fun _ => False⟩ :=
+    (fun _ => 0) (st (gR SD 2 []) m₀) ⟨gW', m₁, fun _ => False, fun _ => False, none⟩ :=
   .prim ⟨whole_SD, rfl, rfl, inv_gW', rfl, rfl, rfl, rfl, rfl⟩
     (fun _ _ h => h.elim)
     (fun q => by
@@ -268,13 +272,14 @@ theorem whole_ownStep : OwnStepS A [] (fun _ => False) (fun _ => False) 0
       rcases hx with hx | hx
       · exact absurd rfl hx
       · exact absurd hx (Nat.lt_irrefl 0))
-    rfl rfl (GState.callIdle_nil rfl)
+    rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 /-- **The discipline after the whole drop** (`DisciplineS.ownStepS`), the
 call with no writer after it. -/
 theorem disc_whole : DisciplineS (fun _ => False) (fun _ => False) hf []
-    ⟨gW', m₁, fun _ => False, fun _ => False⟩ :=
-  (DisciplineS.iff_nil.mpr discW).ownStepS (s₁ := ⟨gW', m₁, fun _ => False, fun _ => False⟩)
+    ⟨gW', m₁, fun _ => False, fun _ => False, none⟩ :=
+  ((DisciplineS.iff_nil rfl).mpr discW).ownStepS (s₁ := ⟨gW', m₁,
+      fun _ => False, fun _ => False, none⟩)
     whole_ownStep (fun _ h => h) (fun _ h => h.elim)
 
 /-- **Counterpart: no own step attributing the call no writer drops a
@@ -286,7 +291,7 @@ from there. The final's adapter (`OwnRel.final_ownStepS`) returns the
 reference to the call first. -/
 theorem whole_needs_ref {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {p : Nat → Nat} {s' : RunState} :
     ¬ OwnStepS A Ψ Q₀ Q 0 (fun _ => False) hf (single 0x40) p
-      ⟨{ gR (SD + 1) 1 [] with pend := [.release 0 0x40] }, m₁, fun _ => False, fun _ => False⟩ s' :=
+      ⟨{ gR (SD + 1) 1 [] with pend := [.release 0 0x40] }, m₁, fun _ => False, fun _ => False, none⟩ s' :=
   fun h => by
     have := h.nil_consumed 0x40
     revert this; decide
@@ -300,12 +305,13 @@ open LeanObjectModelTests.OwnRel.Final (lF VF heldF preF VF' sF final_ok)
 /-- After the final landing: the box freed, the record erased. -/
 def sF' (rd : ByteReader) (L₂ : List InFlight) : RunState :=
   ⟨{ (sF rd [.release 0 0x40]).g with V := VF', rd := rd, held := (fun q => heldF q - single 0x40 q),
-                                      L := [] ++ L₂, pend := [] }, fun _ => 0, fun _ => False, fun _ => False⟩
+                                      L := [] ++ L₂, pend := [] }, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 /-- **The discipline at the final's source**: the box at `-1`, its one
 reference parked in the call's record, the call holding none. -/
 theorem discF {rd : ByteReader} (hV : VF.WF A rd) :
     Discipline (fun _ => False) hf (sF rd [.release 0 0x40]) where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := (preF hV).1
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show 0 + 0 ≤ heldF q; omega
@@ -351,11 +357,12 @@ theorem final_adapter : ∃ rd, VF.WF A rd ∧ ∃ L₂,
           (sF' rd L₂).g) hf (single 0x40) (fun _ => 0)
       ⟨{ (sF rd [.release 0 0x40]).g with
           pend := (sF rd [.release 0 0x40]).g.pend.erase (.release 0 0x40) },
-        fun q => (sF rd [.release 0 0x40]).mine q + single 0x40 q, fun _ => False, fun _ => False⟩
+        fun q => (sF rd [.release 0 0x40]).mine q + single 0x40 q,
+            fun _ => False, fun _ => False, none⟩
       (sF' rd L₂) := by
   obtain ⟨rd, hV, L₂, h⟩ := final_ok
   exact ⟨rd, hV, L₂, h.final_ownStepS (Ψ := []) (Q₀ := fun _ => False)
-    (DisciplineS.iff_nil.mpr (discF hV))⟩
+    ((DisciplineS.iff_nil rfl).mpr (discF hV))⟩
 
 /-- **Counterpart: at `-1` the landing is the final, no nonfinal one**
 (`OwnRel.commit`'s band `o.1.rc < -1`): the nonfinal landing's
@@ -375,7 +382,7 @@ theorem no_commit_at_final {rd : ByteReader} {c p : Nat → Nat} {s₁ : RunStat
 theorem disc_final : ∃ rd, VF.WF A rd ∧ ∃ L₂,
     DisciplineS (fun _ => False) (fun _ => False) hf [] (sF' rd L₂) := by
   obtain ⟨rd, hV, L₂, h⟩ := final_ok
-  exact ⟨rd, hV, L₂, h.final_disc (DisciplineS.iff_nil.mpr (discF hV))⟩
+  exact ⟨rd, hV, L₂, h.final_disc ((DisciplineS.iff_nil rfl).mpr (discF hV))⟩
 
 end Final
 
@@ -387,10 +394,11 @@ def lU : List (Nat × Obj) := [(0x40, RelySteps.box 2)]
 /-- Its two references held, one parked in the call's record. -/
 def sU : RunState :=
   ⟨⟨⟨.ofList lU, [], [(0x40, 16)]⟩, fun _ => none, heldOf [(0x40, 2)], [], [], [], [], [], [],
-    [.release 0 0x40]⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+    [.release 0 0x40]⟩, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 /-- The leaf's state is the discipline's. -/
 theorem discU : Discipline (fun _ => False) hf sU where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := ⟨globalCount_of_check (l := lU) (hl := [(0x40, 2)]) (L := []) (D := []) (by decide),
     fun _ h => nomatch h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
@@ -437,15 +445,15 @@ theorem unpark_unshared :
       ¬ (∃ o, sU.g.V.heap 0x40 = some o ∧ isUnshared o.1.rc = false) ∧
       ¬ DisciplineS (fun _ => False) (fun _ => False) hf []
         ⟨{ sU.g with pend := sU.g.pend.erase (.release 0 0x40) }, fun q => sU.mine q + single 0x40 q,
-          sU.mineTok, sU.hfTok⟩ := by
-  refine ⟨DisciplineS.iff_nil.mpr discU, List.mem_singleton_self _, fun ⟨o, ho, hs⟩ => ?_, fun hd => ?_⟩
+          sU.mineTok, sU.hfTok, sU.callWin⟩ := by
+  refine ⟨(DisciplineS.iff_nil rfl).mpr discU, List.mem_singleton_self _, fun ⟨o, ho, hs⟩ => ?_, fun hd => ?_⟩
   · have e : some (RelySteps.box 2) = some o := ho
     cases e
     revert hs; decide
   · have hca : CallAccessible hf ⟨{ sU.g with pend := sU.g.pend.erase (.release 0 0x40) },
-        fun q => sU.mine q + single 0x40 q, sU.mineTok, sU.hfTok⟩ 0x40 := .root (.inl (by decide))
+        fun q => sU.mine q + single 0x40 q, sU.mineTok, sU.hfTok, sU.callWin⟩ 0x40 := .root (.inl (by decide))
     have hacc : AccessibleS hf [] ⟨{ sU.g with pend := sU.g.pend.erase (.release 0 0x40) },
-        fun q => sU.mine q + single 0x40 q, sU.mineTok, sU.hfTok⟩ 0x40 :=
+        fun q => sU.mine q + single 0x40 q, sU.mineTok, sU.hfTok, sU.callWin⟩ 0x40 :=
       .root (.inl (by rw [GState.callPark_nil]; decide))
     exact (hd.threadLocal 0x40 (RelySteps.box 2) (.inl hca) rfl (by decide)).1 hacc
 
@@ -469,6 +477,7 @@ theorem ledgerWF_K : (gK []).LedgerWF :=
 /-- The box's state, the call holding one of its references, is the
 discipline's. -/
 theorem discK : Discipline (fun _ => False) hf (st (gK []) m₀) where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := ⟨globalCount_of_check (l := lw SD gx) (hl := [(0x40, NK)]) (L := [.skippedInc 0x40])
     (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
@@ -513,7 +522,7 @@ keeps it (`OwnRel.check_disc`'s ledger case). -/
 theorem park_SD_ledger :
     DisciplineS (fun _ => False) (fun _ => False) hf [] (st (gK []) m₀) ∧
       ¬ ({ gK [] with pend := [.release 0 0x40] } : GState).LedgerWF := by
-  refine ⟨DisciplineS.iff_nil.mpr discK, fun h => ?_⟩
+  refine ⟨(DisciplineS.iff_nil rfl).mpr discK, fun h => ?_⟩
   have := h.bound 0x40 (RelySteps.box SD) rfl (.inl (by simp [gK]))
   revert this; decide
 

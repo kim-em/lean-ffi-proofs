@@ -88,7 +88,7 @@ def pO (x : Nat) : Obj := (⟨1, 16, 1, 0⟩, .ctor [x] [])
 /-- A state with no deletion, marking, token, ledger entry or operation
 in flight, the call holding `0x40` once, its caller's frame nothing. -/
 def mkσ (V : AllocView) (rd : ByteReader) (held : Nat → Nat) : RunState :=
-  ⟨⟨V, rd, held, [], [], [], [], [], [], []⟩, argRefs [0x40], fun _ => False, fun _ => False⟩
+  ⟨⟨V, rd, held, [], [], [], [], [], [], []⟩, argRefs [0x40], fun _ => False, fun _ => False, none⟩
 
 theorem mkσ_at (V : AllocView) (rd : ByteReader) (held : Nat → Nat) :
     (mkσ V rd held).At (CallState.entry [0x40] V rd) :=
@@ -394,9 +394,9 @@ def wJ2 : GState :=
     held := heldOf [(0x40, 1)]
     pend := [.refGet 0x100 0x40 .open (.persistent [])] }
 
-def σJ2 : RunState := ⟨sJ2, fun _ => 0, fun _ => False, fun _ => False⟩
+def σJ2 : RunState := ⟨sJ2, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
-def τJ2 : RunState := ⟨wJ2, fun _ => 0, fun _ => False, fun _ => False⟩
+def τJ2 : RunState := ⟨wJ2, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 /-- The opening writes only `g`'s storage. -/
 theorem writesI2 : WritesOnly sJ2.rd wJ2.rd 0x100 (Obj.extent lI.gbI) := by
@@ -415,7 +415,7 @@ theorem openJ2 :
     PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) sJ2 wJ2 := by
   refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gPHdr) (size := 16) (l := .persistent [])
     rfl (by decide) (by decide) List.not_mem_nil
-    ⟨.inr ⟨rfl, lI.gbI, rfl, rfl⟩, (fun _ h => by cases h), List.not_mem_nil, fun _ h => by cases h⟩
+    ⟨.inr (.inl ⟨rfl, lI.gbI, rfl, rfl⟩), (fun _ h => by cases h), List.not_mem_nil, fun _ h => by cases h⟩
     (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
     writesI2 (fun _ => by decide)
   funext q
@@ -447,6 +447,7 @@ theorem changedJ2 {x : Nat} (hx : sJ2.Changed wJ2 x) : x = 0x100 :=
 /-- Before the get, a state of the discipline: no thread holds anything,
 `g`, `u` and `x` persistent. -/
 theorem discJ2 : Discipline (fun _ => False) hfJ σJ2 where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := ⟨globalCount_of_check (l := lI2) (hl := []) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => Nat.zero_le _
   committed := RunState.committed_of_nil rfl fun q => Nat.zero_le _
@@ -483,7 +484,10 @@ theorem otherJ2 : OtherStep A [] (fun _ => False) hfJ (fun _ => 0)
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ hw _ => absurd hw (by simp [σJ2, sJ2, GState.writers]), rfl, .inr (.inl openJ2),
-    fun _ h => absurd h (by simp [σJ2, sJ2])⟩
+    fun _ h => absurd h (by simp [σJ2, sJ2]), fun op h => by
+      have hz : ∀ l : List PendingOp, (∀ o ∈ l, o.callLent = false) → l.count op = 0 :=
+        fun l hl => List.count_eq_zero.mpr fun hm => by rw [hl _ hm] at h; cases h
+      rw [hz _ (by simp [τJ2, wJ2, PendingOp.callLent]), hz _ (by simp [σJ2, sJ2, PendingOp.callLent])]⟩
   · exact Nat.zero_le _
   · rw [GState.markHeld_nil rfl]
     show 0 + 0 + hfJ q + 0 + wJ2.pendHeld q + sJ2.L.count (.incPending q) ≤

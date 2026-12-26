@@ -103,12 +103,12 @@ abbrev Q0 : Nat → Prop := fun _ => False
 /-! ## The sole-park final, sequenced -/
 
 /-- The leaf at `-1`, its one reference the call's, nothing in flight. -/
-def sO (rd : ByteReader) : RunState := ⟨(sF rd []).g, heldF, fun _ => False, fun _ => False⟩
+def sO (rd : ByteReader) : RunState := ⟨(sF rd []).g, heldF, fun _ => False, fun _ => False, none⟩
 
 /-- After the check: the record in flight, the call holding nothing. -/
 def sO₁ (rd : ByteReader) : RunState :=
   ⟨{ (sO rd).g with pend := .release 0 0x40 :: (sO rd).g.pend },
-    fun q => (sO rd).mine q - single 0x40 q, fun _ => False, fun _ => False⟩
+    fun q => (sO rd).mine q - single 0x40 q, fun _ => False, fun _ => False, none⟩
 
 theorem heldF_ne {q : Nat} (h : q ≠ 0x40) : heldF q = 0 := by
   have hb : (q == 0x40) = false := beq_false_of_ne h
@@ -117,6 +117,7 @@ theorem heldF_ne {q : Nat} (h : q ≠ 0x40) : heldF q = 0 := by
 /-- The leaf's state, the call holding its reference, is the
 discipline's. -/
 theorem discO {rd : ByteReader} (hV : VF.WF A rd) : Discipline Q0 hf (sO rd) where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := (preF hV).1
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show heldF q + 0 ≤ heldF q; omega
@@ -154,7 +155,7 @@ theorem open_O {rd : ByteReader} (hV : VF.WF A rd) (t : Bool) :
     (by decide) (by simp [GState.releasers, sO, sF]) List.not_mem_nil rfl rfl
     (hV.countWordAt rfl) (by decide) (by decide) (show 1 ≤ heldF 0x40 by decide)
     (GState.callIdle_nil rfl)
-    (fun _ _ => List.not_mem_nil) (fun b => by simp [sO, sF])
+    (fun _ _ => List.not_mem_nil) (fun b => by simp [sO, sF]) rfl
 
 /-- **The one-step stretch is the opening certificate.** -/
 theorem cert_open {rd : ByteReader} (hV : VF.WF A rd) (t : Bool) :
@@ -180,7 +181,7 @@ theorem final_run_disc : ∃ rd, VF.WF A rd ∧ ∃ (s₂ : RunState) (W' : List
     DisciplineS Q0 Q0 hf W' s₂ := by
   obtain ⟨rd, hV, s₂, hV', h⟩ := final_run
   exact ⟨rd, hV, s₂, _, hV',
-    h.disc (DisciplineS.iff_nil.mpr (discO hV)) (fun _ h => h) (fun _ h => h.elim)⟩
+    h.disc ((DisciplineS.iff_nil rfl).mpr (discO hV)) (fun _ h => h) (fun _ h => h.elim)⟩
 
 /-! ## Test 7: the window ties the call's own steps -/
 
@@ -198,14 +199,14 @@ theorem rel_lands {W : List Nat} {a : Nat} {rcT : Int} {t : Bool} {c p : Nat →
 is an own edge at `idle`. -/
 theorem whole_idle :
     OwnE_R A [] Q0 Q0 0 hf [] .idle (single 0x40) (fun _ => 0) (st (gR SD 2 []) m₀)
-      ⟨gW', m₁, fun _ => False, fun _ => False⟩ .idle :=
+      ⟨gW', m₁, fun _ => False, fun _ => False, none⟩ .idle :=
   Or.inl ⟨rfl, rfl, whole_ownStep⟩
 
 /-- **...but none in an open release's window**: the window's own edges
 land the call's record, which the drop's source does not hold. -/
 theorem whole_in_window {t : Bool} {φ₁ : PhaseR} :
     ¬ OwnE_R A [] Q0 Q0 0 hf [] (.rel 0x40 (SD + 1) t) (single 0x40) (fun _ => 0)
-      (st (gR SD 2 []) m₀) ⟨gW', m₁, fun _ => False, fun _ => False⟩ φ₁ := fun h => by
+      (st (gR SD 2 []) m₀) ⟨gW', m₁, fun _ => False, fun _ => False, none⟩ φ₁ := fun h => by
   rcases (rel_lands h).2 with hr | hr
   · have := hr.commit_rec; simp [st, gR] at this
   · have := hr.final_rec; simp [st, gR] at this
@@ -218,7 +219,7 @@ theorem commit_edge {t : Bool} :
       ⟨{ gR SD 2 [.release 0 0x40] with V := Vw (SD + 1) gx, rd := setRcBytes (rdR SD) (SD + 1),
                                         held := (fun q => heldOf [(0x40, 2)] q - single 0x40 q),
                                         pend := [] },
-        m₁, fun _ => False, fun _ => False⟩ .idle :=
+        m₁, fun _ => False, fun _ => False, none⟩ .idle :=
   Or.inr (Or.inr ⟨_, _, _, rfl, rfl, Or.inl commitR⟩)
 
 /-- **No landing on a target other than the phase's**: with the release
@@ -247,7 +248,7 @@ theorem open_stale_rejected {t : Bool} :
     ¬ SeqR A [] Q0 Q0 Q0 0 hf [] .idle (st (g (-4) [.staleCheck 0 0x40]) m₀)
       [⟨true, fun _ => 0, fun _ => 0,
         ⟨{ g (-4) [.staleCheck 0 0x40] with pend := [.release 0 0x40, .staleCheck 0 0x40] }, m₁,
-          fun _ => False, fun _ => False⟩⟩] (.rel 0x40 (-4) t) := fun h => by
+          fun _ => False, fun _ => False, none⟩⟩] (.rel 0x40 (-4) t) := fun h => by
   cases h with
   | own _ seqCheck => exact stale_rejected seqCheck
 
@@ -293,7 +294,7 @@ theorem sU_no_open :
 /-- The whole drop's one-step `GRunS.Seq` run. -/
 theorem whole_seq :
     GRunS.Seq A [] Q0 Q0 Q0 0 hf [] (st (gR SD 2 []) m₀)
-      [⟨true, single 0x40, fun _ => 0, ⟨gW', m₁, fun _ => False, fun _ => False⟩⟩] :=
+      [⟨true, single 0x40, fun _ => 0, ⟨gW', m₁, fun _ => False, fun _ => False, none⟩⟩] :=
   .own whole_ownStep (fun b hb => by simp [st, gR] at hb) (fun ⟨_, hw, _⟩ => by
       simp [GState.writers, st, gR] at hw)
     (fun ⟨_, hw, _⟩ => by simp [GState.writers, st, gR] at hw) (.done _ _)
@@ -302,7 +303,7 @@ theorem whole_seq :
 step to frame). -/
 theorem whole_seqR :
     SeqR A [] Q0 Q0 Q0 0 hf [] .idle (st (gR SD 2 []) m₀)
-      [⟨true, single 0x40, fun _ => 0, ⟨gW', m₁, fun _ => False, fun _ => False⟩⟩] .idle :=
+      [⟨true, single 0x40, fun _ => 0, ⟨gW', m₁, fun _ => False, fun _ => False, none⟩⟩] .idle :=
   SeqR.of_seq whole_seq (by simp [RunStep.EnvFramed])
 
 /-- **An edge of another thread's opening the call's record has no `SeqR`
@@ -432,6 +433,9 @@ theorem envR1 {cw : Nat → Prop} :
   callChecks _ := by simp [st, e₀, e₁, g]
   callWriters _ _ := by simp [st, e₀, e₁, g]
   checkAccess _ _ h := by simp [st, e₀, e₁, g] at h
+  callWin := rfl
+  callWinRec _ h := by simp [st, e₀, g] at h
+  noCallLoan op hl := by cases op <;> simp [PendingOp.callLent, st, e₀, e₁, g] at hl ⊢
 
 /-- **Its landing** (`PendStepX.relCommit` at `t = 0`): an `OtherStepT`
 step, the box reached through `gx`'s persistent slot. -/
@@ -492,6 +496,9 @@ theorem envR2 {cw : Nat → Prop} :
   callChecks _ := by simp [st, e₁, e₂, g]
   callWriters _ _ := by simp [st, e₁, e₂, g]
   checkAccess _ _ h := by simp [st, e₁, e₂, g] at h
+  callWin := rfl
+  callWinRec _ h := by simp [st, e₁, g] at h
+  noCallLoan op hl := by cases op <;> simp [PendingOp.callLent, st, e₁, e₂, g] at hl ⊢
 
 /-- The trace: another thread's test at thread `0`, then its landing. -/
 def tr13 : List RunStep :=
@@ -527,7 +534,7 @@ def v₀ : RunState := st (g (-4) []) m2
 reference still. -/
 def v₁ : RunState :=
   ⟨{ v₀.g with pend := .release 0 0x40 :: v₀.g.pend }, fun q => v₀.mine q - single 0x40 q,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, none⟩
 
 theorem open_W (t : Bool) :
     SeqR A [] Q0 Q0 Q0 0 hf [] .idle v₀ [⟨true, fun _ => 0, fun _ => 0, v₁⟩] (.rel 0x40 (-4) t) :=
@@ -536,7 +543,7 @@ theorem open_W (t : Bool) :
     (by decide) (by simp [GState.releasers, v₀, st, g]) List.not_mem_nil rfl rfl
     (countWord_Vw (-4) gx gx_extent (by unfold RcRange; decide)) (by decide) (by decide)
     (show 1 ≤ m2 0x40 by decide) (GState.callIdle_nil rfl)
-    (fun _ _ => List.not_mem_nil) (fun b => by simp [v₀, st, g])
+    (fun _ _ => List.not_mem_nil) (fun b => by simp [v₀, st, g]) rfl
 
 /-- **The certified window**: the call's record on the box, the call still
 holding a reference of its own. -/
@@ -562,7 +569,7 @@ record still in flight. -/
 def v₂ : RunState :=
   ⟨{ v₁.g with V := Vw (-3) gx, rd := setRcBytes (rdR (-4)) (-3),
                held := fun q => heldOf [(0x40, 3)] q - single 0x40 q },
-    fun q => v₁.mine q + 0 - single 0x40 q, fun _ => False, fun _ => False⟩
+    fun q => v₁.mine q + 0 - single 0x40 q, fun _ => False, fun _ => False, none⟩
 
 theorem dec_W : DecRefLive 0x40 (Vw (-4) gx) (rdR (-4)) (.ok (Vw (-3) gx, setRcBytes (rdR (-4)) (-3))) :=
   ⟨RelySteps.box (-4), -3, rfl, by decide, RelySteps.box (-4), rfl, by
@@ -597,7 +604,7 @@ theorem own_W {cw : Nat → Prop} [DecidablePred cw] :
       by_cases h : q = 0x40
       · subst h; decide
       · simp [single, h])
-    rfl (fun x hx => ?_) rfl rfl (GState.callIdle_nil rfl)
+    rfl (fun x hx => ?_) rfl rfl (GState.callIdle_nil rfl) rfl rfl
   rcases hx with hx | hx
   · by_cases e : x = 0x40
     · subst e; exact .inr (.root (.inl (by decide)))
@@ -677,7 +684,7 @@ theorem own_startS {cw : Nat → Prop} [DecidablePred cw] (hcw : ∀ d, cw d ↔
       rcases h with h | h
       · exact absurd rfl h
       · exact absurd h (Nat.lt_irrefl 0))
-    (fun _ _ h => h.elim) rfl rfl (GState.callIdle_nil rfl)
+    (fun _ _ h => h.elim) rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 theorem callW_start : gE₀.callW [] gE₁ = [0x100] := by
   simp [GState.callW, GState.writers, gE₀, gE₁, PendingOp.writer?, Wf]
@@ -700,14 +707,14 @@ excluded from the index** (`SeqR.open_progress` at `W = []`). -/
 theorem check_unindexed (t : Bool) :
     SeqR A [] Q0 Q0 Q0 1 (fun _ => 0) [] .idle sS₁
       [⟨true, fun _ => 0, fun _ => 0, ⟨{ sS₁.g with pend := .release 1 0x500 :: sS₁.g.pend },
-        fun q => sS₁.mine q - single 0x500 q, sS₁.mineTok, sS₁.hfTok⟩⟩] (.rel 0x500 (-1) t) :=
+        fun q => sS₁.mine q - single 0x500 q, sS₁.mineTok, sS₁.hfTok, sS₁.callWin⟩⟩] (.rel 0x500 (-1) t) :=
   SeqR.open_progress (A := A) (Ψ := []) (Q₀ := Q0) (Q := Q0) (P := Q0)
     (hf := fun _ => 0) (W := []) (s := sS₁) (a := 0x500) (rcT := -1) (o := SE) t
     (by decide) (by simp [GState.releasers, sS₁, sE₁, gE₁, gE₀, PendingOp.releaser?]) List.not_mem_nil rfl rfl
     (countWordAt_ofList rfl (by decide) (by unfold RcRange; decide) (by decide) (by decide)
       (by decide) (by simp) (by decide))
     (by decide) (by decide) (show 1 ≤ mS₁ 0x500 by decide) (GState.callIdle_nil rfl)
-    (fun _ _ => List.not_mem_nil) (fun b => by simp [sS₁, sE₁, gE₁, gE₀])
+    (fun _ _ => List.not_mem_nil) (fun b => by simp [sS₁, sE₁, gE₁, gE₀]) rfl
 
 /-- **After the start the same check opens no release**: the index the
 trace reaches holds the writer's destination (`GState.callW`), and the
@@ -772,9 +779,9 @@ def d₃ : GState :=
   { d₂ with V := Vw SD gx, rd := setRcBytes d₂.rd SD,
             held := fun q => heldOf [(0x40, 2)] q - if q = 0x40 then 1 else 0, pend := [] }
 
-def u₀ : RunState := ⟨d₀, mz, fun _ => False, fun _ => False⟩
-def u₂ : RunState := ⟨d₂, pInc, fun _ => False, fun _ => False⟩
-def u₃ : RunState := ⟨d₃, pInc, fun _ => False, fun _ => False⟩
+def u₀ : RunState := ⟨d₀, mz, fun _ => False, fun _ => False, none⟩
+def u₂ : RunState := ⟨d₂, pInc, fun _ => False, fun _ => False, none⟩
+def u₃ : RunState := ⟨d₃, pInc, fun _ => False, fun _ => False, none⟩
 
 theorem incSk : incSkipped (RelySteps.box (SD - 1)).1.rc 1 = 0 := by decide
 
@@ -837,7 +844,7 @@ one reference, the count back where it was. -/
 theorem own_skip {cw : Nat → Prop} [DecidablePred cw] :
     OwnStepS A [] Q0 Q0 0 cw hf (fun _ => 0) pInc u₀ u₂ :=
   .staleSkip stale_d rfl rfl (accessD u₀ rfl rfl (by decide)) (funext fun q => by
-    show pInc q = mz q + pInc q; simp [mz]) rfl rfl (GState.callIdle_nil rfl)
+    show pInc q = mz q + pInc q; simp [mz]) rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 theorem updD : RcUpdate (fun rc => rc + 1) 0x40 (Vw (SD - 1) gx) d₂.rd (Vw SD gx)
     (setRcBytes d₂.rd SD) :=
@@ -920,6 +927,9 @@ theorem envD {cw : Nat → Prop} :
   callChecks _ := by simp [u₂, u₃, d₂, d₃]
   callWriters _ _ := by simp [u₂, u₃, d₂, d₃]
   checkAccess _ _ h := by simp [u₂, u₃, d₂, d₃] at h
+  callWin := rfl
+  callWinRec _ h := by simp [u₂, d₂] at h
+  noCallLoan op hl := by cases op <;> simp [PendingOp.callLent, u₂, u₃, d₂, d₃] at hl ⊢
 
 /-- Thread `1`'s landing leaves the call's releases alone. -/
 theorem frameD : RelFrame 0 u₂ u₃ := fun b => ⟨by simp [u₂, u₃, d₂, d₃], rfl, rfl⟩
@@ -1051,12 +1061,12 @@ theorem countWord_N {rd : ByteReader} (hV : VF.WF A rd) : CountWordAt A VFn rd 0
   exact ⟨o, h1, h2, h3, h4, h5, fun h => let ⟨a1, a2, _⟩ := h6 h; ⟨a1, a2, fun _ h => nomatch h⟩⟩
 
 /-- The leaf at `-1`, its block missing, the call holding its reference. -/
-def sN (rd : ByteReader) : RunState := ⟨{ (sO rd).g with V := VFn }, heldF, fun _ => False, fun _ => False⟩
+def sN (rd : ByteReader) : RunState := ⟨{ (sO rd).g with V := VFn }, heldF, fun _ => False, fun _ => False, none⟩
 
 /-- After the check: the record in flight, the call holding nothing. -/
 def sN₁ (rd : ByteReader) : RunState :=
   ⟨{ (sN rd).g with pend := .release 0 0x40 :: (sN rd).g.pend },
-    fun q => (sN rd).mine q - single 0x40 q, fun _ => False, fun _ => False⟩
+    fun q => (sN rd).mine q - single 0x40 q, fun _ => False, fun _ => False, none⟩
 
 /-- **The check opens there** (`SeqR.open_progress`): it reads the count
 word, not the block. -/
@@ -1068,7 +1078,7 @@ theorem open_N {rd : ByteReader} (hV : VF.WF A rd) (t : Bool) :
     (by decide) (by simp [GState.releasers, sN, sO, sF]) List.not_mem_nil rfl rfl
     (countWord_N hV) (by decide) (by decide) (show 1 ≤ heldF 0x40 by decide)
     (GState.callIdle_nil rfl)
-    (fun _ _ => List.not_mem_nil) (fun b => by simp [sN, sO, sF])
+    (fun _ _ => List.not_mem_nil) (fun b => by simp [sN, sO, sF]) rfl
 
 /-- **...and cannot finish by `final`**: the record in flight, the leaf at
 `-1`, its block missing, the drop has no domain (`no_pre_unbacked`). -/
@@ -1125,17 +1135,18 @@ theorem dec2 (rd : ByteReader) : DecRefLive 0x40 VF2 rd (.ok (VF, setRcBytes rd 
 
 /-- The leaf at `-2`, the call holding one of its two references. -/
 def t₀ (rd : ByteReader) : RunState :=
-  ⟨⟨VF2, rd, held2, [], [], [], [], [], [], []⟩, heldF, fun _ => False, fun _ => False⟩
+  ⟨⟨VF2, rd, held2, [], [], [], [], [], [], []⟩, heldF, fun _ => False, fun _ => False, none⟩
 
 /-- After the check at `-2`: the record in flight, the call holding nothing. -/
 def t₁ (rd : ByteReader) : RunState :=
   ⟨{ (t₀ rd).g with pend := .release 0 0x40 :: (t₀ rd).g.pend },
-    fun q => (t₀ rd).mine q - single 0x40 q, fun _ => False, fun _ => False⟩
+    fun q => (t₀ rd).mine q - single 0x40 q, fun _ => False, fun _ => False, none⟩
 
 /-- After the other thread's drop: the leaf at `-1`, its one reference the
 call's record's. -/
 def t₂ (rd : ByteReader) : RunState :=
-  ⟨(sF (setRcBytes rd (-1)) [.release 0 0x40]).g, (t₁ rd).mine, fun _ => False, fun _ => False⟩
+  ⟨(sF (setRcBytes rd (-1)) [.release 0 0x40]).g, (t₁ rd).mine,
+      fun _ => False, fun _ => False, none⟩
 
 /-- **The check opens the call's release at `-2`** (`SeqR.open_progress`). -/
 theorem open_T {rd : ByteReader} (hV : VF2.WF A rd) (t : Bool) :
@@ -1146,7 +1157,7 @@ theorem open_T {rd : ByteReader} (hV : VF2.WF A rd) (t : Bool) :
     (by decide) (by simp [GState.releasers, t₀]) List.not_mem_nil rfl rfl
     (hV.countWordAt rfl) (by decide) (by decide) (show 1 ≤ heldF 0x40 by decide)
     (GState.callIdle_nil rfl)
-    (fun _ _ => List.not_mem_nil) (fun b => by simp [t₀])
+    (fun _ _ => List.not_mem_nil) (fun b => by simp [t₀]) rfl
 
 theorem held_dec (q : Nat) : heldF q = held2 q + 0 - single 0x40 q := by
   by_cases h : q = 0x40
@@ -1235,6 +1246,9 @@ theorem envT {rd : ByteReader} (hV : VF2.WF A rd) {cw : Nat → Prop} :
   callChecks _ := by simp [t₁, t₀, t₂, sF]
   callWriters _ _ := by simp [t₁, t₀, t₂, sF]
   checkAccess _ _ h := by simp [t₁, t₀, t₂, sF] at h
+  callWin := rfl
+  callWinRec _ _ _ _ := rfl
+  noCallLoan _ _ := rfl
 
 /-- The drop leaves the call's releases alone. -/
 theorem frameT {rd : ByteReader} : RelFrame 0 (t₁ rd) (t₂ rd) := fun b => ⟨by simp [t₁, t₀, t₂, sF], rfl, rfl⟩
@@ -1392,11 +1406,11 @@ theorem skipsS : DropSkips VS.heap HS' 0x40 [.skippedDrop 0x80] := by
 /-- The parent at `-1`, the call holding its one reference, the child's
 correction on the ledger. -/
 def w₀ (rd : ByteReader) : RunState :=
-  ⟨⟨VS, rd, heldF, LSk, [], [], [], [], [], []⟩, heldF, fun _ => False, fun _ => False⟩
+  ⟨⟨VS, rd, heldF, LSk, [], [], [], [], [], []⟩, heldF, fun _ => False, fun _ => False, none⟩
 
 def w₁ (rd : ByteReader) : RunState :=
   ⟨{ (w₀ rd).g with pend := .release 0 0x40 :: (w₀ rd).g.pend },
-    fun q => (w₀ rd).mine q - single 0x40 q, fun _ => False, fun _ => False⟩
+    fun q => (w₀ rd).mine q - single 0x40 q, fun _ => False, fun _ => False, none⟩
 
 theorem openS {rd : ByteReader} (hV : VS.WF A rd) (t : Bool) :
     SeqR A [] Q0 Q0 Q0 0 hf [] .idle (w₀ rd) [⟨true, fun _ => 0, fun _ => 0, w₁ rd⟩]
@@ -1406,7 +1420,7 @@ theorem openS {rd : ByteReader} (hV : VS.WF A rd) (t : Bool) :
     (by decide) (by simp [GState.releasers, w₀]) List.not_mem_nil rfl rfl
     (hV.countWordAt rfl) (by decide) (by decide) (show 1 ≤ heldF 0x40 by decide)
     (GState.callIdle_nil rfl)
-    (fun _ _ => List.not_mem_nil) (fun b => by simp [w₀])
+    (fun _ _ => List.not_mem_nil) (fun b => by simp [w₀]) rfl
 
 theorem certS {rd : ByteReader} (hV : VS.WF A rd) (t : Bool) :
     OpenCert A [] Q0 Q0 Q0 0 hf ((w₀ rd).g.callW [] (w₁ rd).g) (w₁ rd) (.rel 0x40 (-1) t) := by
@@ -1450,6 +1464,7 @@ theorem m2_le (q : Nat) : m2 q + 0 ≤ heldOf [(0x40, 3)] q := by
 /-- **The discipline at `W7`'s source**: the box at `-4`, the call holding
 two of its three references. -/
 theorem disc_v₀ : Discipline Q0 hf v₀ where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := ⟨globalCount_of_check (l := lw (-4) gx) (hl := [(0x40, 3)]) (L := []) (by decide),
     fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => m2_le q
@@ -1484,13 +1499,13 @@ theorem callW₁ : v₀.g.callW [] v₁.g = [] := by
 theorem disc_v₁ : DisciplineS Q0 Q0 hf [] v₁ := by
   have h' := SeqR.own_disc (Ψ := []) (P := Q0) (Or.inr (Or.inl ⟨0x40, -4, false, rfl, rfl,
     (SeqR.head_check (open_W false) (fun _ h => nomatch h)).1⟩))
-    (DisciplineS.iff_nil.mpr disc_v₀) (fun _ h => h) (fun _ h => h.elim)
+    ((DisciplineS.iff_nil rfl).mpr disc_v₀) (fun _ h => h) (fun _ h => h.elim)
   rw [callW₁] at h'
   exact h'
 
 /-- **...at every state of the run** (`SeqR.disc_all`). -/
 example : ∀ u ∈ [v₁], ∃ W', DisciplineS Q0 Q0 hf W' u :=
-  (open_W false).disc_all (DisciplineS.iff_nil.mpr disc_v₀) (fun _ h => h) (fun _ h => h.elim)
+  (open_W false).disc_all ((DisciplineS.iff_nil rfl).mpr disc_v₀) (fun _ h => h) (fun _ h => h.elim)
 
 /-- **The record's unit from the discipline** (`DisciplineS.rec_live`). -/
 example : 1 ≤ v₁.g.held 0x40 ∧ 0x40 ∉ v₁.g.D ∧ ∃ o, v₁.g.V.heap 0x40 = some o :=
@@ -1581,6 +1596,7 @@ theorem held2_le (q : Nat) : heldF q + 0 ≤ held2 q := by
 /-- **The discipline at `T5`'s source**: the leaf at `-2`, the call
 holding one of its two references. -/
 theorem disc_t₀ {rd : ByteReader} : Discipline Q0 hf (t₀ rd) where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv VF2 held2 [] [] from
     ⟨globalCount_of_check (l := T5.lF2) (hl := [(0x40, 2)]) (L := []) (by decide),
       fun _ h => by cases h⟩
@@ -1615,7 +1631,7 @@ theorem callW_t {rd : ByteReader} : (t₀ rd).g.callW [] (t₁ rd).g = [] := by
 theorem disc_t₁ {rd : ByteReader} (hV : VF2.WF A rd) : DisciplineS Q0 Q0 hf [] (t₁ rd) := by
   have h := SeqR.own_disc (Ψ := []) (P := Q0) (Or.inr (Or.inl ⟨0x40, -2, false, rfl, rfl,
     (SeqR.head_check (open_T hV false) (fun _ h => nomatch h)).1⟩))
-    (DisciplineS.iff_nil.mpr (disc_t₀ (rd := rd))) (fun _ h => h) (fun _ h => h.elim)
+    ((DisciplineS.iff_nil rfl).mpr (disc_t₀ (rd := rd))) (fun _ h => h) (fun _ h => h.elim)
   rw [callW_t] at h
   exact h
 
@@ -1631,7 +1647,7 @@ example {rd : ByteReader} (hV : VF2.WF A rd) :
     ⟨RelySteps.box (-2), rfl, by decide⟩
   have hrec : PendingOp.release 0 0x40 ∈ (t₁ rd).g.pend := List.mem_singleton_self _
   refine ⟨(envT hV).shared_rel (disc_t₁ hV) hrec hsh, ?_,
-    SeqR.open_shared (DisciplineS.iff_nil.mpr (disc_t₀ (rd := rd))) (stretch hV false)
+    SeqR.open_shared ((DisciplineS.iff_nil rfl).mpr (disc_t₀ (rd := rd))) (stretch hV false)
       (fun st h => by simp at h; subst h; rfl)⟩
   exact SeqR.env_shared (.env (envT hV) ⟨rfl, frameT⟩ (.done _ _ _) :
       SeqR A [] Q0 Q0 Q0 0 hf [] (.rel 0x40 (-2) false) (t₁ rd)
@@ -1641,12 +1657,12 @@ example {rd : ByteReader} (hV : VF2.WF A rd) :
 /-- **The old own edges' run is a `SeqR` one** (`SeqR.old_seq`,
 `SeqR.of_old`): the whole drop at `idle`. -/
 example : GRunS.Seq A [] Q0 Q0 Q0 0 hf [] (st (gR SD 2 []) m₀)
-      [⟨true, single 0x40, fun _ => 0, ⟨gW', m₁, fun _ => False, fun _ => False⟩⟩] ∧
+      [⟨true, single 0x40, fun _ => 0, ⟨gW', m₁, fun _ => False, fun _ => False, none⟩⟩] ∧
     SeqR A [] Q0 Q0 Q0 0 hf [] .idle (st (gR SD 2 []) m₀)
-      [⟨true, single 0x40, fun _ => 0, ⟨gW', m₁, fun _ => False, fun _ => False⟩⟩] .idle := by
+      [⟨true, single 0x40, fun _ => 0, ⟨gW', m₁, fun _ => False, fun _ => False, none⟩⟩] .idle := by
   have h : GRunS.SeqOn A [] PhaseR (OwnE_old A [] Q0 Q0 0 hf) (EnvE_R 0) Q0 Q0 0 hf [] .idle
       (st (gR SD 2 []) m₀)
-      [⟨true, single 0x40, fun _ => 0, ⟨gW', m₁, fun _ => False, fun _ => False⟩⟩] .idle :=
+      [⟨true, single 0x40, fun _ => 0, ⟨gW', m₁, fun _ => False, fun _ => False, none⟩⟩] .idle :=
     .own ⟨rfl, rfl, whole_ownStep⟩ (fun b hb => by simp [st, gR] at hb)
       (fun ⟨_, hw, _⟩ => by simp [GState.writers, st, gR] at hw)
       (fun ⟨_, hw, _⟩ => by simp [GState.writers, st, gR] at hw) (.done _ _ _)
@@ -1705,7 +1721,7 @@ theorem inv_gU' : gU'.Inv := by
 one reference consumed. -/
 theorem wholeU_ownStep : OwnStepS A [] Q0 Q0 0
     (fun d => d ∈ ([] : List Nat) ∨ d ∈ (st (gU 1) m₀).g.callW [] gU') hf (single 0x40)
-    (fun _ => 0) (st (gU 1) m₀) ⟨gU', m₁, fun _ => False, fun _ => False⟩ :=
+    (fun _ => 0) (st (gU 1) m₀) ⟨gU', m₁, fun _ => False, fun _ => False, none⟩ :=
   .prim ⟨wholeU, rfl, rfl, inv_gU', rfl, rfl, rfl, rfl, rfl⟩
     (fun _ _ h => h.elim)
     (fun q => by
@@ -1718,7 +1734,7 @@ theorem wholeU_ownStep : OwnStepS A [] Q0 Q0 0
       rcases hx with hx | hx
       · exact absurd rfl hx
       · exact absurd hx (Nat.lt_irrefl 0))
-    rfl rfl (GState.callIdle_nil rfl)
+    rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 /-- Its accounting: the count where it was, `held` and the call's
 references one lower, the ledger unchanged. -/
@@ -1739,5 +1755,10 @@ theorem no_check_U {rcT : Int} {c p : Nat → Nat} {s₁ : RunState} :
   have : (RelySteps.box U).1.rc = U := rfl
   have : U < Layout.rcStickyDrop := by decide
   omega
+
+/-- **No window of the call's at a real open cut** (`OpenCert.callWin_none`
+at the opening certificate `cert_open`, from its real entry prefix). -/
+example {rd : ByteReader} (hV : VF.WF A rd) (t : Bool) : (sO₁ rd).callWin = none :=
+  (cert_open hV t).callWin_none
 
 end LeanObjectModelTests.SeqR

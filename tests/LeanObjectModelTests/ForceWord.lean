@@ -77,6 +77,7 @@ def σ₀ : RunState where
          L := []
          D := [] }
   mine := fun _ => 0
+  callWin := none
 
 /-- **The witness, concretely**: at `σ₀`, `ForceDomW` holds and
 `ForceDom` does not, for every protected set, frame, code specs and

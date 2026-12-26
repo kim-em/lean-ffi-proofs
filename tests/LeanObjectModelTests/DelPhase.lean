@@ -78,7 +78,11 @@ the child `0xC0`, then another thread's drop of the child.
   and `RunPublic` fails on the same run with the child single-threaded
   (`no_pub_unshared`); with the record consumed no drop of a reference
   to the root is in its domain (`no_pre_m₁`); and no cut at the open
-  release has a single-threaded record target (`no_relOpen_unshared`).
+  release has a single-threaded record target (`no_relOpen_unshared`);
+  nor one with the call's get window open (`no_relOpen_win`, GETWIN-2).
+- **The window frame** (GETWIN-2): #247's `DelStep.disc` and
+  `OtherStepP.cut` read without the window token's frame are false here
+  (`delStep_disc_needs_hcw`, `otherStepP_cut_needs_win`).
 -/
 
 namespace LeanObjectModelTests.DelPhase
@@ -109,6 +113,7 @@ theorem committed₀ (rd : ByteReader) (q : Nat) :
 reference parked in the call's release record, the children the other
 threads'. -/
 theorem disc₀ (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) (σ (m₀ rd)) where
+  noCallLoan _ h := by simp only [σ, m₀, List.mem_singleton] at h; subst h; rfl
   inv := inv₀ rd
   markHeld_le := RunState.markHeld_le_of_nil rfl fun _ => Nat.zero_le _
   committed := committed₀ rd
@@ -156,6 +161,7 @@ theorem relOpen₀ (rd : ByteReader) : RelOpen tid 0x400 [] (σ (m₀ rd)) where
   idx := rfl
   bound := by decide
   shared := ⟨R (-1), rfl, by decide⟩
+  noWin := rfl
 
 theorem tokens₀ (rd : ByteReader) : (σ (m₀ rd)).g.TokensOK :=
   ⟨List.nodup_nil, by simp [σ, m₀], by simp [σ, m₀], by simp [σ, m₀, Va, VM]⟩
@@ -164,7 +170,7 @@ theorem tokens₀ (rd : ByteReader) : (σ (m₀ rd)).g.TokensOK :=
 theorem cut₀ {rd : ByteReader} (hV : Va.WF A rd) :
     PhaseCut A (fun _ => False) (fun _ => False) tid (fun _ => 0) [] []
       (.base (.rel 0x400 (-1) false)) (σ (m₀ rd)) :=
-  ⟨DisciplineS.iff_nil.mpr (disc₀ rd), RunState.LaidE.nil_iff.mpr (RunState.Laid.of_laid hV.laid),
+  ⟨(DisciplineS.iff_nil rfl).mpr (disc₀ rd), RunState.LaidE.nil_iff.mpr (RunState.Laid.of_laid hV.laid),
     (fun _ h => nomatch h), tokens₀ rd, relOpen₀ rd⟩
 
 /-! ## The cut invariant at the end of the run -/
@@ -336,6 +342,8 @@ theorem dropStepL {Ψ : RetPolicy} {Q P : Nat → Prop} :
 theorem envDropL {Ψ : RetPolicy} {Q P : Nat → Prop} {cw : Nat → Prop} :
     OtherStepT A Ψ Q P tid cw (fun _ => 0) (single 0x100) (fun _ => 0) (σ (m₇ rd)) (σ (m₈ rd)) where
   step := dropStepL hV
+  callWin := rfl
+  callWinRec _ _ _ _ := rfl
   notCall q := by
     rw [GState.markHeld_nil rfl]
     have := single_le_hB q
@@ -710,6 +718,14 @@ theorem no_relOpen_p₅ (rd : ByteReader) (W : List Nat) : ¬ RelOpen tid 0x400 
   have := h.recs 0x400
   simp [σ, p₅, m₄] at this
 
+/-- **The opening facts fail at an open window of the call's** (GETWIN-2,
+`RelOpen`'s `noWin`): the opening cut with the call's window open, all
+else as there. -/
+theorem no_relOpen_win (rd : ByteReader) (W : List Nat) :
+    ¬ RelOpen tid 0x400 W { σ (m₀ rd) with callWin := some 0x500 } := fun h => by
+  have := h.noWin
+  cases this
+
 /-- So no cut invariant holds there at the open release's phase. -/
 theorem no_cut_rel_p₅ (rd : ByteReader) (E W : List Nat) :
     ¬ PhaseCut A (fun _ => False) (fun _ => False) tid (fun _ => 0) E W
@@ -724,6 +740,62 @@ theorem no_pub_unshared (rd : ByteReader) :
   obtain ⟨⟨o, ho, hu⟩, -⟩ := h 0xC0 (.slot (o := R (-1)) (j := 2) rfl rfl (Nat.le_refl _) rfl)
   cases ho
   exact absurd hu (by decide)
+
+/-! ## The window frame of two of #247's statements (GETWIN-2)
+
+`RunState` gained the call's get window token (`RunState.callWin`). Two
+of #247's statements conclude `DisciplineS` after a step from hypotheses
+that leave the token after it unconstrained, so their old text is false
+here: `DisciplineS.callWin` asks an open window's ref to have one get
+record. Each now takes the token kept (`hcw`, and for `OtherStepP.cut`
+the number of windows on the window's ref kept and no record added on
+it, `hrec`). The witnesses run the fixture's real
+`finalMT` step from the cut at `σ (m₈ rd)` into its successor with only
+the token changed, to `some 0x500`, a ref with no get record. -/
+
+/-- The successor of the fixture's `finalMT` step with the call's window
+token set to a ref with no get record. -/
+def σwin (rd : ByteReader) : RunState := { σ (m₉ rd) with callWin := some 0x500 }
+
+/-- **#247's `DelStep.disc` needs the token kept**: every hypothesis of
+its old text holds at the fixture's `finalMT` step into `σwin`, and its
+conclusion fails there. -/
+theorem delStep_disc_needs_hcw {rd : ByteReader} (hV : Va.WF A rd) :
+    ¬ ∀ {Q P : Nat → Prop} {hf : Nat → Nat} {W : List Nat} {c : Nat → Nat} {X : Nat → Prop}
+      {s s' : RunState},
+      DelStep A c s.g s'.g → DisciplineS Q P hf W s →
+      s.g.V.LaidOff A X s.g.rd → s.g.TokensOK →
+      (∀ q, c q + s.mine q + hf q + s.g.markHeld q + s.g.pendHeld q +
+        s.g.L.count (.incPending q) ≤ s.g.held q) →
+      s'.mine = s.mine → s'.mineTok = s.mineTok → s'.hfTok = s.hfTok →
+      s'.g.raw = s.g.raw → s'.g.resv = s.g.resv →
+      s'.g.marks = s.g.marks.map (Marking.unmark s'.g.D) → s'.g.pend = s.g.pend →
+      s.g.PendKept s'.g →
+      DisciplineS Q P hf W s' := fun h => by
+  obtain ⟨hd, hL, -, ht, -⟩ := cut_m₈ hV
+  have hD : DelStep A (fun _ => 0) (σ (m₈ rd)).g (σwin rd).g := (finalL hV).toDelStep
+  have h1 := h hD hd hL.1 ht (fun q => by have := hd.committed q; omega)
+    rfl rfl rfl rfl rfl rfl rfl (hD.pendKept_disc rfl hd)
+  have := (h1.callWin 0x500 rfl).1
+  simp [σwin, σ, m₉, GState.winCount] at this
+
+/-- **#247's `OtherStepP.cut` needs the token and the window's records
+kept**: every hypothesis of its old text holds at the other-thread image
+of the fixture's `finalMT` step into `σwin` (`DelStep.otherStepP_call`,
+which reads no window), and its conclusion fails there. -/
+theorem otherStepP_cut_needs_win {rd : ByteReader} (hV : Va.WF A rd) :
+    ¬ ∀ {Q P : Nat → Prop} {hf : Nat → Nat} {W E : List Nat} {c p : Nat → Nat} {s s' : RunState},
+      OtherStepP A [] Q P hf c p s s' → DisciplineS Q P hf W s →
+      (∀ w : EdgeWriter, w.dst ∈ W → s'.g.pend.count (.writer w) = s.g.pend.count (.writer w)) →
+      (∀ d ∈ E, CallExcl s d) → s.LaidE A hf E → s.g.TokensOK →
+      DisciplineS Q P hf W s' ∧ (∀ d ∈ E, CallExcl s' d) ∧ s'.LaidE A hf E ∧ s'.g.TokensOK :=
+    fun h => by
+  obtain ⟨hd, hL, hx, ht, -⟩ := cut_m₈ hV
+  have hD : DelStep A (fun _ => 0) (σ (m₈ rd)).g (σwin rd).g := (finalL hV).toDelStep
+  have hO := hD.otherStepP_call hd hL.1 ht (fun q => by have := hd.committed q; omega)
+    rfl rfl rfl rfl rfl rfl rfl (hD.pendKept_disc rfl hd)
+  have := ((h hO hd (fun _ _ => rfl) hx hL ht).1.callWin 0x500 rfl).1
+  simp [σwin, σ, m₉, GState.winCount] at this
 
 end LeanObjectModelTests.DelPhase
 
@@ -747,6 +819,7 @@ theorem mine₀_le (q : Nat) : mine₀ q ≤ held₀ q := by
 /-- **The discipline at `OwnDelSeq`'s entry**: no release in flight, the
 call holding `Y`, the other thread `X`, `Z` and `W`. -/
 theorem discE (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) (σ₀ rd) where
+  noCallLoan _ h := by simp [σ₀] at h
   inv := ⟨show GlobalCount V₀.heap held₀ [] [] from globalCount_of_check (by decide),
     fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => mine₀_le q
@@ -784,7 +857,7 @@ theorem discE (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) (σ�
 /-- **The cut invariant at entry** (`PhaseCut.of_idle`), no array exempt. -/
 theorem cutE₀ {rd : ByteReader} (hV : V₀.WF A rd) :
     PhaseCut A (fun _ => False) (fun _ => False) tid (fun _ => 0) [] [] (.base .idle) (σ₀ rd) :=
-  PhaseCut.of_idle (DisciplineS.iff_nil.mpr (discE rd))
+  PhaseCut.of_idle ((DisciplineS.iff_nil rfl).mpr (discE rd))
     (RunState.LaidE.nil_iff.mpr (RunState.Laid.of_laid hV.laid)) (fun _ h => nomatch h)
     ⟨List.nodup_nil, by simp [σ₀], by simp [σ₀], by simp [σ₀, V₀]⟩
 
@@ -937,7 +1010,7 @@ theorem wfK : ∃ rd, VK.WF A rd := by
 only one, parked in the record. -/
 def sK (rd : ByteReader) : RunState :=
   ⟨⟨VK, rd, heldOf [(0x40, 1)], [], [], [], [], [], [], [.release tid 0x40]⟩, fun _ => 0,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, none⟩
 
 theorem committedK (rd : ByteReader) (q : Nat) :
     (sK rd).mine q + (fun _ => 0) q + (sK rd).g.markHeld q + (sK rd).g.pendHeld q +
@@ -950,6 +1023,7 @@ theorem committedK (rd : ByteReader) (q : Nat) :
 
 /-- **The discipline at the open release.** -/
 theorem discK (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) (sK rd) where
+  noCallLoan _ h := by simp only [sK, List.mem_singleton] at h; subst h; rfl
   inv := ⟨show GlobalCount VK.heap (heldOf [(0x40, 1)]) [] [] from globalCount_of_check (by decide),
     fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun _ => Nat.zero_le _
@@ -995,12 +1069,13 @@ theorem relOpenK (rd : ByteReader) : RelOpen tid 0x40 [] (sK rd) where
   idx := rfl
   bound := by decide
   shared := ⟨root, rfl, by decide⟩
+  noWin := rfl
 
 /-- **The cut invariant at the open release**, no array exempt. -/
 theorem cutK {rd : ByteReader} (hV : VK.WF A rd) :
     PhaseCut A (fun _ => False) (fun _ => False) tid (fun _ => 0) [] []
       (.base (.rel 0x40 (-1) false)) (sK rd) :=
-  ⟨DisciplineS.iff_nil.mpr (discK rd), RunState.LaidE.nil_iff.mpr (RunState.Laid.of_laid hV.laid),
+  ⟨(DisciplineS.iff_nil rfl).mpr (discK rd), RunState.LaidE.nil_iff.mpr (RunState.Laid.of_laid hV.laid),
     (fun _ h => nomatch h), ⟨List.nodup_nil, by simp [sK], by simp [sK], by simp [sK, VK]⟩,
     relOpenK rd⟩
 
@@ -1152,7 +1227,7 @@ theorem startQ : DelStepAt A (.start tid 0x400) (single 0x400) (n₀ rd) (n₁ r
 
 theorem ownStartQ : OwnDelStart A tid 0x400 (single 0x400) (fun _ => 0) (σ (n₀ rd)) (σ (n₁ rd)) :=
   .start (o := RQ (-1)) List.mem_cons_self rfl rfl (fun _ h => by cases h) (startQ hV) rfl rfl rfl
-    (by qdec) rfl rfl rfl
+    (by qdec) rfl rfl rfl rfl rfl
 
 /-- **The test at `B`, at `-1`**: the record opened. -/
 theorem checkQ : DelStepAt A (.check 0 tid 0x400 0 0x40 (-1)) (fun _ => 0) (n₁ rd) (n₂ rd) :=
@@ -1192,6 +1267,7 @@ theorem committedQ (rd : ByteReader) (q : Nat) :
 /-- **The discipline at the open release**: the root's one reference
 parked in the record, `C`'s other one the other thread's. -/
 theorem discQ (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) (σ (n₀ rd)) where
+  noCallLoan _ h := by simp only [σ, n₀, List.mem_singleton] at h; subst h; rfl
   inv := ⟨show GlobalCount (HQ (-1)) (heldOf [(0x400, 1), (0x80, 1)]) [] [] from
       globalCount_of_check (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun _ => Nat.zero_le _
@@ -1237,11 +1313,12 @@ theorem relOpenQ (rd : ByteReader) : RelOpen tid 0x400 [] (σ (n₀ rd)) where
   idx := rfl
   bound := by decide
   shared := ⟨RQ (-1), rfl, by decide⟩
+  noWin := rfl
 
 theorem cutQ₀ {rd : ByteReader} (hV : (VQ (-1)).WF A rd) :
     PhaseCut A (fun _ => False) (fun _ => False) tid (fun _ => 0) [] []
       (.base (.rel 0x400 (-1) false)) (σ (n₀ rd)) :=
-  ⟨DisciplineS.iff_nil.mpr (discQ rd), RunState.LaidE.nil_iff.mpr (RunState.Laid.of_laid hV.laid),
+  ⟨(DisciplineS.iff_nil rfl).mpr (discQ rd), RunState.LaidE.nil_iff.mpr (RunState.Laid.of_laid hV.laid),
     (fun _ h => nomatch h), ⟨List.nodup_nil, by simp [σ, n₀], by simp [σ, n₀], by simp [σ, n₀, VQ]⟩,
     relOpenQ rd⟩
 

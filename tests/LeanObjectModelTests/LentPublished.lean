@@ -223,7 +223,7 @@ abbrev Q₀ : Nat → Prop := fun _ => False
 def V₀ : AllocView := ⟨.ofList l, [], [(0x40, 16), (0x100, 16), (0x200, 24)]⟩
 
 def σ₀ : RunState := ⟨⟨V₀, fun _ => none, heldOf hl, [], [], [], [], [], [], []⟩, mine₀,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, none⟩
 
 theorem mine₀_eq (q : Nat) : mine₀ q = (if q = 0x100 then 1 else 0) + if q = 0x200 then 1 else 0 := by
   by_cases h1 : q = 0x100
@@ -241,6 +241,7 @@ theorem held₀_eq (q : Nat) : heldOf hl q = (if q = 0x100 then 2 else 0) + if q
 
 /-- **The discipline at the start**, at the run index `Q`. -/
 theorem disc₀ : DisciplineP Q Q hf σ₀ where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   winNotQ _ _ _ _ h := by simp [σ₀] at h
   inv := ⟨globalCount_of_check (l := l) (hl := hl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
@@ -296,7 +297,7 @@ theorem p₁_eq (y : Nat) : p₁ y = 0 := by simp [p₁, T₀, ObjBody.refs]
 def V₁ : AllocView := { V₀ with heap := V₀.heap.set 0x200 (tH, T₁.2) }
 
 def σ₁ : RunState := ⟨⟨V₁, fun _ => none, fun q => heldOf hl q + p₁ q - c₁ q, [], [], [], [], [], [],
-    []⟩, fun q => mine₀ q + p₁ q - c₁ q, fun _ => False, fun _ => False⟩
+    []⟩, fun q => mine₀ q + p₁ q - c₁ q, fun _ => False, fun _ => False, none⟩
 
 /-- What `g` reaches by owning edges: itself and the box. -/
 theorem reach_g {x : Nat} (h : OwnedReach V₀.heap [] (fun _ => True) (· = 0x100) x) :
@@ -371,7 +372,7 @@ def V₂ : AllocView := { V₁ with heap := V₁.heap.set 0x100 g0 }
 def p₂ : Nat → Nat := fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0
 
 def σ₂ : RunState := ⟨⟨V₂, fun _ => none, fun q => σ₁.g.held q + p₂ q, [], [], [], [], [], [],
-    [.refGet 0x100 0x40 .open (.slot [0x200])]⟩, σ₁.mine, fun _ => False, fun _ => False⟩
+    [.refGet 0x100 0x40 .open (.slot [0x200])]⟩, σ₁.mine, fun _ => False, fun _ => False, none⟩
 
 theorem V₂_ne {x : Nat} (e : x ≠ 0x100) : σ₂.g.V.heap x = σ₁.g.V.heap x := by
   show (if x = 0x100 then _ else _) = _
@@ -424,7 +425,7 @@ theorem other : OtherStepP A [] Q Q hf (fun _ => 0) p₂ σ₁ σ₂ := by
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ hw _ => absurd hw (by simp [σ₁, GState.writers]), rfl, .inr (.inl openStep),
-    fun _ h => absurd h (by simp [σ₁])⟩
+    fun _ h => absurd h (by simp [σ₁]), fun op hl => by cases op with | refGet x y b l => (cases l <;> simp [PendingOp.callLent] at hl; simp [σ₁, σ₂]) | _ => simp [PendingOp.callLent] at hl⟩
   · show 0 + σ₁.mine q + hf q ≤ σ₁.g.held q
     rw [mine₁_eq, hf_eq, held₁_eq]; split <;> split <;> omega
   · rw [GState.markHeld_nil rfl]
@@ -484,7 +485,7 @@ theorem stutter : OtherStepP A [] Q Q hf (fun _ => 0) (fun _ => 0) σ₀ σ₀ :
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ hw _ => absurd hw (by simp [σ₀, GState.writers]), rfl, .inl rfl,
-    GState.PendKept.of_nil rfl⟩
+    GState.PendKept.of_nil rfl, fun _ _ => rfl⟩
   · show 0 + mine₀ q + hf q ≤ heldOf hl q
     rw [mine₀_eq, hf_eq, held₀_eq]; split <;> split <;> omega
   · show 0 + mine₀ q + hf q ≤ heldOf hl q
@@ -607,7 +608,7 @@ def hl : List (Nat × Nat) := [(0x100, 3), (0x200, 2)]
 def V₀ : AllocView := ⟨.ofList l, [], [(0x40, 16), (0x100, 16), (0x200, 24)]⟩
 
 def σ₀ : RunState := ⟨⟨V₀, fun _ => none, heldOf hl, [], [], [], [], [], [], []⟩, Published.mine₀,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, none⟩
 
 theorem held₀_eq (q : Nat) : heldOf hl q = (if q = 0x100 then 3 else 0) + if q = 0x200 then 2 else 0 := by
   by_cases h1 : q = 0x100
@@ -617,6 +618,7 @@ theorem held₀_eq (q : Nat) : heldOf hl q = (if q = 0x100 then 3 else 0) + if q
     · simp [hl, heldOf, List.lookup, beq_false_of_ne h1, beq_false_of_ne h2, h1, h2]
 
 theorem disc₀ : DisciplineP Q Q hf σ₀ where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   winNotQ _ _ _ _ h := by simp [σ₀] at h
   inv := ⟨globalCount_of_check (l := l) (hl := hl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
@@ -655,7 +657,8 @@ def p₁' : Nat → Nat := fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else
 def V₁ : AllocView := { V₀ with heap := V₀.heap.set 0x100 ga0 }
 
 def σ₁ : RunState := ⟨⟨V₁, fun _ => none, fun q => heldOf hl q + p₁' q, [], [], [], [], [], [],
-    [.refGet 0x100 0x40 .open (.parked 0x100)]⟩, Published.mine₀, fun _ => False, fun _ => False⟩
+    [.refGet 0x100 0x40 .open (.parked 0x100)]⟩, Published.mine₀,
+        fun _ => False, fun _ => False, none⟩
 
 theorem V₁_ne {x : Nat} (e : x ≠ 0x100) : σ₁.g.V.heap x = σ₀.g.V.heap x := by
   show (if x = 0x100 then _ else _) = _
@@ -691,7 +694,7 @@ theorem other : OtherStepP A [] Q Q hf (fun _ => 0) p₁' σ₀ σ₁ := by
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ hw _ => absurd hw (by simp [σ₀, GState.writers]), rfl, .inr (.inl openStep),
-    fun _ h => absurd h (by simp [σ₀])⟩
+    fun _ h => absurd h (by simp [σ₀]), fun op hl => by cases op with | refGet x y b l => (cases l <;> simp [PendingOp.callLent] at hl; simp [σ₀, σ₁]) | _ => simp [PendingOp.callLent] at hl⟩
   · show 0 + Published.mine₀ q + hf q ≤ heldOf hl q
     rw [Published.mine₀_eq, hf_eq, held₀_eq]; split <;> split <;> omega
   · rw [GState.markHeld_nil rfl]
@@ -730,7 +733,7 @@ theorem other : OtherStepP A [] Q Q hf (fun _ => 0) p₁' σ₀ σ₁ := by
 def V₂ : AllocView := { V₁ with heap := V₁.heap.set 0x200 (tH, T₁.2) }
 
 def σ₂ : RunState := ⟨⟨V₂, fun _ => none, fun q => σ₁.g.held q + p₁ q - c₁ q, [], [], [], [], [], [],
-    σ₁.g.pend⟩, fun q => σ₁.mine q + p₁ q - c₁ q, fun _ => False, fun _ => False⟩
+    σ₁.g.pend⟩, fun q => σ₁.mine q + p₁ q - c₁ q, fun _ => False, fun _ => False, none⟩
 
 /-- What `g`, its slot null, reaches by owning edges: itself. -/
 theorem reach_g {x : Nat} (h : OwnedReach σ₁.g.V.heap σ₁.g.L (fun _ => True) (· = 0x100) x) :
@@ -856,10 +859,11 @@ theorem rdAt_writes (rc rc' : Int) : WritesOnly (rdAt rc) (rdAt rc') 0x100 4 := 
 def V₀ : AllocView := Published.V₀
 
 def σ₀ : RunState := ⟨⟨V₀, rdAt (-2), heldOf hl, [], [], [], [], [], [], []⟩, mine₀,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, none⟩
 
 /-- **The discipline at the start**, as `Published`'s (the bytes aside). -/
 theorem disc₀ : DisciplineP Q Q hf σ₀ where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   winNotQ _ _ _ _ h := by simp [σ₀] at h
   inv := ⟨globalCount_of_check (l := Published.l) (hl := hl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
@@ -903,7 +907,7 @@ def hl₁ : List (Nat × Nat) := [(0x100, 3), (0x200, 2)]
 def V₁ : AllocView := ⟨.ofList l₁, [], [(0x40, 16), (0x100, 16), (0x200, 24)]⟩
 
 def σ₁ : RunState := ⟨⟨V₁, rdAt (incRefN gb.1.rc 1), heldOf hl₁, [], [], [], [], [], [], []⟩,
-    heldOf [(0x100, 2), (0x200, 1)], fun _ => False, fun _ => False⟩
+    heldOf [(0x100, 2), (0x200, 1)], fun _ => False, fun _ => False, none⟩
 
 theorem setRc₀ : V₀.heap.setRc 0x100 (incRefN gb.1.rc 1) = V₁.heap := by
   funext a
@@ -993,7 +997,7 @@ def V₂ : AllocView := { V₁ with heap := V₁.heap.set 0x200 (tH, T₁.2) }
 
 def σ₂ : RunState := ⟨⟨V₂, rdAt (incRefN gb.1.rc 1), fun q => heldOf hl₁ q + p₁ q - c₁ q, [], [], [],
     [], [], [], []⟩, fun q => heldOf [(0x100, 2), (0x200, 1)] q + p₁ q - c₁ q, fun _ => False,
-    fun _ => False⟩
+    fun _ => False, none⟩
 
 theorem mine₁_val (q : Nat) : σ₁.mine q = (if q = 0x100 then 2 else 0) + if q = 0x200 then 1 else 0 := by
   by_cases h1 : q = 0x100

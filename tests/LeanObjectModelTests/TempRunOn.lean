@@ -251,7 +251,8 @@ drop at the count its test read. -/
 theorem stickyCheck :
     TempLabel A [] Q0 Q0 0 hf 0x40 PhaseR Unit relOfR (ScalarFillLab A) [] .idle (fun _ => 0)
       (fun _ => 0) (st (gR (SD + 1) 1 []) m₀)
-      ⟨{ gR (SD + 1) 1 [] with pend := [.release 0 0x40] }, m₁, fun _ => False, fun _ => False⟩
+      ⟨{ gR (SD + 1) 1 [] with pend := [.release 0 0x40] }, m₁,
+          fun _ => False, fun _ => False, none⟩
       (.rel 0x40 (SD + 1) true) ⟨1, [], false, ()⟩ ⟨0, [], false, ()⟩ [.dec (SD + 1)] :=
   .relCheck checkR rfl rfl List.not_mem_nil rfl rfl rfl rfl (fun _ => ⟨rfl, rfl, rfl⟩) nofun
 
@@ -265,7 +266,7 @@ theorem stickyCommit :
       ⟨{ gR SD 2 [.release 0 0x40] with V := Vw (SD + 1) gx, rd := setRcBytes (rdR SD) (SD + 1),
                                         held := (fun q => heldOf [(0x40, 2)] q - single 0x40 q),
                                         pend := [] },
-        m₁, fun _ => False, fun _ => False⟩
+        m₁, fun _ => False, fun _ => False, none⟩
       .idle ⟨0, [], false, ()⟩ ⟨0, [], false, ()⟩ [] :=
   .relLand rfl rfl (fun _ => rfl) List.not_mem_nil rfl (.inl commitR)
 
@@ -511,7 +512,7 @@ theorem labelled_fD :
       Unit (ScalarFillLab A) [] ((), ⟨0, [], false, ()⟩, []) (r f₀ mz)
       [⟨true, fun _ => 0, pInc, r f₂ pInc⟩, ⟨true, single 0x40, fun _ => 0, r fD mz⟩]
       ((), ⟨0, [], false, ()⟩, [.inc true, .dec SD]) :=
-  TempRunS.toScalarRun run_fD seq_fD (DisciplineS.iff_nil.mpr discA)
+  TempRunS.toScalarRun run_fD seq_fD ((DisciplineS.iff_nil rfl).mpr discA)
     ⟨List.nodup_nil, fun _ h => nomatch h⟩ (Nat.zero_le _)
 
 /-- **Its sign, every premise discharged** (`TempRunOn.boundary_sign`
@@ -520,7 +521,7 @@ one skipped drop, no live writer of the call's, the residue empty: the
 invariant is the one on the ledger without the pair. -/
 theorem sign_fD : ∃ Lrest, fD.L.Perm (Lrest ++ [.skippedInc 0x40, .skippedDrop 0x40]) ∧
     (fD.Inv ↔ GlobalInv fD.V fD.held Lrest fD.D) := by
-  have hd : DisciplineS Qa P0 hfa [] (r f₀ mz) := DisciplineS.iff_nil.mpr discA
+  have hd : DisciplineS Qa P0 hfa [] (r f₀ mz) := (DisciplineS.iff_nil rfl).mpr discA
   have h0 : tempExcess ([TempEv.inc true, .dec SD].map TempEv.kind) = 0 := by decide
   obtain ⟨-, -, Lrest, hL, hI, -⟩ := TempRunOn.boundary_sign scalarFill_ok (fun _ h => h)
     (fun _ h hn => absurd h hn) (show Qa 0x40 from rfl) (h := labelled_fD) (hd := hd) (h0 := h0)
@@ -599,7 +600,7 @@ theorem own_u {cw : Nat → Prop} [DecidablePred cw] :
       by_cases h : q = 0x40
       · subst h; decide
       · simp [heldOf, List.lookup, single, h, beq_false_of_ne h])
-    (fun x hx => ?_) rfl rfl (GState.callIdle_nil rfl)
+    (fun x hx => ?_) rfl rfl (GState.callIdle_nil rfl) rfl rfl
   rcases hx with hx | hx
   · by_cases e : x = 0x40
     · subst e; exact .inr (.root (.inl (by decide)))
@@ -746,10 +747,10 @@ private abbrev Pf : Nat → Prop := fun _ => False
 array parked. -/
 def mineF : Nat → Nat := heldOf [(0x300, 1)]
 
-def sF₀ : RunState := ⟨gE₀, mineE, fun _ => False, fun _ => False⟩
-def sF₁ : RunState := ⟨gF₁, mineF, fun _ => False, fun _ => False⟩
-def sF₂ : RunState := ⟨gF₂, mineF, fun _ => False, fun _ => False⟩
-def sF₃ : RunState := ⟨gF₃, mineE, fun _ => False, fun _ => False⟩
+def sF₀ : RunState := ⟨gE₀, mineE, fun _ => False, fun _ => False, none⟩
+def sF₁ : RunState := ⟨gF₁, mineF, fun _ => False, fun _ => False, none⟩
+def sF₂ : RunState := ⟨gF₂, mineF, fun _ => False, fun _ => False, none⟩
+def sF₃ : RunState := ⟨gF₃, mineE, fun _ => False, fun _ => False, none⟩
 
 theorem leF (q : Nat) : sF₀.mine q + hfs q ≤ sF₀.g.held q := by
   rw [show sF₀.mine q = mineE q from rfl, mineE_eq]
@@ -765,6 +766,7 @@ theorem leF (q : Nat) : sF₀.mine q + hfs q ≤ sF₀.g.held q := by
 /-- **The discipline at the fill's start**: the call holds the fresh
 array and the leaf, the caller the shared array, protected. -/
 theorem discF : Discipline Qs hfs sF₀ where
+  noCallLoan _ h := by simp [sF₀, gE₀] at h
   inv := ⟨globalCount_of_check (l := lE) (hl := hlE) (L := []) (D := []) (by decide),
     fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl leF
@@ -839,7 +841,7 @@ theorem own_startF (hcw : ∀ d, cw d ↔ d = 0x100) :
       rcases h with h | h
       · exact absurd rfl h
       · exact absurd h (Nat.lt_irrefl 0))
-    (fun _ _ _ _ _ => rfl) rfl rfl (GState.callIdle_nil rfl)
+    (fun _ _ _ _ _ => rfl) rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 theorem own_storeF (hcw : ∀ d, cw d ↔ d = 0x100) :
     OwnStepS A [] Qs Qs 1 cw hfs (fun q => if Ws.movesIn 1 && q == 1 then 1 else 0) (fun _ => 0)
@@ -874,7 +876,7 @@ theorem own_storeF (hcw : ∀ d, cw d ↔ d = 0x100) :
         · exact absurd (by simp [sF₂, gF₂, sF₁, gF₁, gE₀, LeanHeap.set, e]) h
       · exact absurd h (by simp))
     (fun x _ hx _ _ => by
-      subst hx; simp [sF₂, gF₂, sF₁, gF₁, gE₀, LeanHeap.set]) rfl rfl (GState.callIdle_nil rfl)
+      subst hx; simp [sF₂, gF₂, sF₁, gF₁, gE₀, LeanHeap.set]) rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 theorem own_finishF (hcw : ∀ d, cw d ↔ d = 0x100) :
     OwnStepS A [] Qs Qs 1 cw hfs (fun _ => 0) (fun _ => 0) sF₂ sF₃ :=
@@ -893,7 +895,7 @@ theorem own_finishF (hcw : ∀ d, cw d ↔ d = 0x100) :
       rcases h with h | h
       · exact absurd rfl h
       · exact absurd h (Nat.lt_irrefl 0))
-    (fun _ _ _ _ _ => rfl) rfl rfl (GState.callIdle_nil rfl)
+    (fun _ _ _ _ _ => rfl) rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 theorem callW_F₁ : gE₀.callW [] gF₁ = [0x100] := callW_s
 theorem callW_F₂ : gF₁.callW [0x100] gF₂ = [0x100] := by decide
@@ -949,7 +951,7 @@ destination in the index): the invariant through `scalar_cut`, no slot
 owed. -/
 theorem cutF : GRunS.endW [] sF₀ (trF.take 2) = [0x100] ∧
     callWriterEntries (GRunS.endW [] sF₀ (trF.take 2)) (RunStep.last sF₀ (trF.take 2)).g = [] := by
-  have hd : DisciplineS Qs Pf hfs [] sF₀ := DisciplineS.iff_nil.mpr discF
+  have hd : DisciplineS Qs Pf hfs [] sF₀ := (DisciplineS.iff_nil rfl).mpr discF
   obtain ⟨xₘ, h₁, -⟩ := GRunS.SeqOn.append_iff.mp (show TempRunOn A [] Qs Qs Pf 1 hfs 0x500 Unit
     (GRunS.seqOwn A [] Qs Qs 1 hfs) GRunS.envAny relOfUnit Unit (ScalarFillLab A) []
     ((), ⟨0, [], false, ()⟩, []) sF₀ (trF.take 2 ++ trF.drop 2) ((), ⟨0, [], false, ()⟩, []) from runF)
@@ -961,7 +963,7 @@ theorem cutF : GRunS.endW [] sF₀ (trF.take 2) = [0x100] ∧
 /-- **Its sign, every premise discharged**: an empty log, no slot owed,
 the residue empty. -/
 theorem signF : ∃ Lrest, gF₃.L.Perm Lrest ∧ (gF₃.Inv ↔ GlobalInv gF₃.V gF₃.held Lrest gF₃.D) := by
-  have hd : DisciplineS Qs Pf hfs [] sF₀ := DisciplineS.iff_nil.mpr discF
+  have hd : DisciplineS Qs Pf hfs [] sF₀ := (DisciplineS.iff_nil rfl).mpr discF
   have h0 : tempExcess (([] : List TempEv).map TempEv.kind) = 0 := rfl
   obtain ⟨-, Lrest, hL, hI⟩ := scalar_sign (fun _ h => h) (fun _ h hn => absurd h hn)
     (show Qs 0x500 from rfl) (h := runF) (hd := hd) (h0 := h0)

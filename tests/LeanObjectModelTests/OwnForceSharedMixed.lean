@@ -70,7 +70,7 @@ def Q : Nat → Prop := fun a => a = 0x40
 /-- The protected objects after the claim: none. -/
 def Qt : Nat → Prop := fun a => Q a ∧ a ≠ 0x40
 
-def σ : RunState := ⟨⟨V, rd, held, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+def σ : RunState := ⟨⟨V, rd, held, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem wf : V.WF A rd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -102,6 +102,7 @@ theorem not_reach_T {roots : Nat → Prop} (hr : ¬ roots 0x40) :
     rw [key _ (mem_of_lookup hy)] at hlt; exact absurd hlt (by simp)
 
 theorem disc : Discipline Q caller σ where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv V held [] [] from
     ⟨globalCount_of_check (l := l) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
@@ -212,7 +213,7 @@ def tw1 : MarkWalk := T₁.2.markPushList.foldl MarkWalk.push
 def r1 : Marking := { r0 with todo := tw1.todo, cap := tw1.cap, reqs := tw1.reqs, done := tw1.done }
 
 def m₁ : RunState :=
-  ⟨⟨σ₁.g.V, rd₁, σ₁.g.held, [], [], [], [], [], [r0], []⟩, σ₁.mine, σ₁.mineTok, σ₁.hfTok⟩
+  ⟨⟨σ₁.g.V, rd₁, σ₁.g.held, [], [], [], [], [], [r0], []⟩, σ₁.mine, σ₁.mineTok, σ₁.hfTok, σ₁.callWin⟩
 
 def V₂ : AllocView := { σ₁.g.V with heap := σ₁.g.V.heap.markRc [0x40] markMtRc }
 
@@ -223,10 +224,10 @@ def S : List Nat := [0x40, 0x80, 0x100]
 
 def m₂ : RunState :=
   ⟨⟨V₂, rd₂, σ₁.g.held, [] ++ markResetLedger σ₁.g.V.heap S σ₁.g.held [] (tw1.done.drop r0.done.length),
-      [], [], [], [], [r1], []⟩, σ₁.mine, σ₁.mineTok, σ₁.hfTok⟩
+      [], [], [], [], [r1], []⟩, σ₁.mine, σ₁.mineTok, σ₁.hfTok, σ₁.callWin⟩
 
 def m₃ : RunState :=
-  ⟨⟨V₂, rd₂, σ₁.g.held, m₂.g.L, [], [], [], [], [], []⟩, σ₁.mine, σ₁.mineTok, σ₁.hfTok⟩
+  ⟨⟨V₂, rd₂, σ₁.g.held, m₂.g.L, [], [], [], [], [], []⟩, σ₁.mine, σ₁.mineTok, σ₁.hfTok, σ₁.callWin⟩
 
 /-- `T` after the marking: `markMtRc 1 = -1`. -/
 def tHdr₂ : ObjHdr := ⟨-1, 24, 0, Layout.tagThunk⟩

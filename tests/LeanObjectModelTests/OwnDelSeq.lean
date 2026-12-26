@@ -128,43 +128,46 @@ def e : DelRun := ⟨none, [], none⟩
 
 /-- At entry: no deletion in progress, the call holding `Y`. -/
 def σ₀ (rd : ByteReader) : RunState :=
-  ⟨⟨V₀, rd, held₀, [], [], [], [], [], [], []⟩, mine₀, fun _ => False, fun _ => False⟩
+  ⟨⟨V₀, rd, held₀, [], [], [], [], [], [], []⟩, mine₀, fun _ => False, fun _ => False, none⟩
 /-- After the call's test of `Y` at `-1`: its release open. -/
 def σ₁ (rd : ByteReader) : RunState :=
   ⟨{ (σ₀ rd).g with pend := .release tid 0x40 :: (σ₀ rd).g.pend }, fun q => (σ₀ rd).mine q - single 0x40 q,
-    (σ₀ rd).mineTok, (σ₀ rd).hfTok⟩
+    (σ₀ rd).mineTok, (σ₀ rd).hfTok, (σ₀ rd).callWin⟩
 /-- After the other thread's start of `X`'s deletion. -/
 def σ₂ (rd : ByteReader) : RunState :=
   ⟨⟨V₀, rd, held₂, [], [0x400], [⟨some (0x400, 0), [], none⟩], [], [], [], [.release tid 0x40]⟩,
-    mine₁, fun _ => False, fun _ => False⟩
+    mine₁, fun _ => False, fun _ => False, none⟩
 /-- After `X`'s free: its run empty. -/
 def σ₃ (rd : ByteReader) : RunState :=
-  ⟨⟨V₁, rd, held₂, [], [], [e], [], [], [], [.release tid 0x40]⟩, mine₁, fun _ => False, fun _ => False⟩
+  ⟨⟨V₁, rd, held₂, [], [], [e], [], [], [], [.release tid 0x40]⟩, mine₁, fun _ => False, fun _ => False, none⟩
 /-- After the call's deletion start on `Y`: its run pushed, at `0`. -/
 def σ₄ (rd : ByteReader) : RunState :=
   ⟨⟨V₁, setRcBytes rd 0, held₄, [], [0x40], [⟨some (0x40, 0), [], none⟩, e], [], [], [], []⟩, mine₁,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, none⟩
 /-- After `Y`'s free: two empty runs, the call's at `0`. -/
 def σ₅ (rd : ByteReader) : RunState :=
-  ⟨⟨V₂, setRcBytes rd 0, held₄, [], [], [e, e], [], [], [], []⟩, mine₁, fun _ => False, fun _ => False⟩
+  ⟨⟨V₂, setRcBytes rd 0, held₄, [], [], [e, e], [], [], [], []⟩, mine₁, fun _ => False, fun _ => False, none⟩
 /-- After the other thread's finish of `X`'s deletion, at run `1`. -/
 def σ₆ (rd : ByteReader) : RunState :=
-  ⟨⟨V₂, setRcBytes rd 0, held₄, [], [], [e], [], [], [], []⟩, mine₁, fun _ => False, fun _ => False⟩
+  ⟨⟨V₂, setRcBytes rd 0, held₄, [], [], [e], [], [], [], []⟩, mine₁,
+      fun _ => False, fun _ => False, none⟩
 /-- After the other thread's increment of `W`, persistent: its count
 kept, the threads' references one more. -/
 def σ₇ (rd : ByteReader) : RunState :=
-  ⟨⟨V₂, setRcBytes rd 0, held₇, [], [], [e], [], [], [], []⟩, mine₁, fun _ => False, fun _ => False⟩
+  ⟨⟨V₂, setRcBytes rd 0, held₇, [], [], [e], [], [], [], []⟩, mine₁,
+      fun _ => False, fun _ => False, none⟩
 /-- After the other thread's start of `Z`'s deletion: pushed, the call's
 run at `1`. -/
 def σ₈ (rd : ByteReader) : RunState :=
   ⟨⟨V₂, setRcBytes rd 0, held₈, [], [0x80], [⟨some (0x80, 0), [], none⟩, e], [], [], [], []⟩, mine₁,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, none⟩
 /-- After `Z`'s free. -/
 def σ₉ (rd : ByteReader) : RunState :=
-  ⟨⟨V₃, setRcBytes rd 0, held₈, [], [], [e, e], [], [], [], []⟩, mine₁, fun _ => False, fun _ => False⟩
+  ⟨⟨V₃, setRcBytes rd 0, held₈, [], [], [e, e], [], [], [], []⟩, mine₁, fun _ => False, fun _ => False, none⟩
 /-- After the finish of `Z`'s deletion, at run `0`: the call's back at `0`. -/
 def σ₁₀ (rd : ByteReader) : RunState :=
-  ⟨⟨V₃, setRcBytes rd 0, held₈, [], [], [e], [], [], [], []⟩, mine₁, fun _ => False, fun _ => False⟩
+  ⟨⟨V₃, setRcBytes rd 0, held₈, [], [], [e], [], [], [], []⟩, mine₁,
+      fun _ => False, fun _ => False, none⟩
 
 /-! ## The prefix -/
 
@@ -174,10 +177,10 @@ theorem checkY (rd : ByteReader) (hV : V₀.WF A rd) :
   OwnRel.check_avail (o := box (-1)) (by decide) (by simp [GState.releasers, σ₀])
     List.not_mem_nil rfl (hV.countWordAt rfl) (by decide) (by decide) (show 1 ≤ mine₀ 0x40 by decide)
     (.root (.inl (by simp [σ₀, mine₀, heldOf]))) (GState.callIdle_nil rfl) (fun _ h => by
-      simp [GState.writers, σ₀] at h)
+      simp [GState.writers, σ₀] at h) rfl
 
 theorem σ₁_eq (rd : ByteReader) : σ₁ rd = ⟨⟨V₀, rd, held₀, [], [], [], [], [], [], [.release tid 0x40]⟩,
-    mine₁, fun _ => False, fun _ => False⟩ := rfl
+    mine₁, fun _ => False, fun _ => False, none⟩ := rfl
 
 /-- **The other thread starts `X`'s deletion.** -/
 theorem startX (rd : ByteReader) (hV : V₀.WF A rd) :
@@ -213,7 +216,7 @@ theorem startY (rd : ByteReader) (hV : V₀.WF A rd) :
       ⟨16, show (0x40, 16) ∈ V₁.blocks by decide⟩ rfl (setRcBytes_writes rd 0)
       (fun _ => setRcBytes_at rd 0) (fun h => absurd h (by decide)) rfl rfl rfl rfl rfl)
     rfl rfl rfl (show ([] : List PendingOp) = [PendingOp.release tid 0x40].erase (.release tid 0x40) by decide)
-    rfl rfl rfl
+    rfl rfl rfl rfl rfl
 
 /-- **The call frees `Y`** (`OwnDelLoop`, `free` at run `0`): two empty
 runs, the call's at `0`. -/
@@ -225,7 +228,7 @@ theorem freeY (rd : ByteReader) (hV : V₀.WF A rd) :
       ⟨16, show (0x40, 16) ∈ V₁.blocks by decide⟩ (fun _ _ => ⟨nofun, nofun⟩)
       ⟨box (-1), 16, rfl, show (0x40, 16) ∈ V₁.blocks by decide, rfl, fun _ _ => rfl⟩
       rfl rfl rfl rfl rfl)
-    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-! ## The other threads' edges, as `OtherStepT` steps -/
 
@@ -248,7 +251,8 @@ theorem envTG {c p : Nat → Nat} {s s' : RunState}
     (htok' : ∀ b, ¬ s.hfTok b) (hmt : s'.mineTok = s.mineTok) (hht : s'.hfTok = s.hfTok)
     (hacc : ∀ x, s.g.Changed s'.g x → DelStep A c s.g s'.g ∧ DelAccess s x)
     (hshrink : ∀ x o', s'.g.V.heap x = some o' → s.g.V.heap x = some o')
-    (hpacc : ∀ x, 0 < p x → OtherAccessible (fun _ => 0) s x) :
+    (hpacc : ∀ x, 0 < p x → OtherAccessible (fun _ => 0) s x)
+    (hcw : s'.callWin = s.callWin := by rfl) :
     OtherStepT A Ψ Q P tid cw (fun _ => 0) c p s s' where
   step := step
   notCall q := by rw [GState.markHeld_nil hm', hz]; have := hc q; omega
@@ -278,6 +282,9 @@ theorem envTG {c p : Nat → Nat} {s s' : RunState}
   callChecks _ := by rw [hp']
   callWriters _ _ := by rw [hp']
   checkAccess _ _ h := by rw [hp'] at h; exact absurd h (Nat.lt_irrefl _)
+  callWin := hcw
+  callWinRec _ _ _ _ := by rw [hp']
+  noCallLoan _ _ := by rw [hp']
 
 /-- `envTG` with no operation in flight. -/
 theorem envT {c : Nat → Nat} {s s' : RunState}
@@ -287,11 +294,12 @@ theorem envT {c : Nat → Nat} {s s' : RunState}
     (hc : ∀ q, c q ≤ s.g.held q) (htok : ∀ b, ¬ s.mineTok b) (htok' : ∀ b, ¬ s.hfTok b)
     (hmt : s'.mineTok = s.mineTok) (hht : s'.hfTok = s.hfTok)
     (hacc : ∀ x, s.g.Changed s'.g x → DelStep A c s.g s'.g ∧ DelAccess s x)
-    (hshrink : ∀ x o', s'.g.V.heap x = some o' → s.g.V.heap x = some o') :
+    (hshrink : ∀ x o', s'.g.V.heap x = some o' → s.g.V.heap x = some o')
+    (hcw : s'.callWin = s.callWin := by rfl) :
     OtherStepT A Ψ Q P tid cw (fun _ => 0) c (fun _ => 0) s s' :=
   envTG step hm hm' (by rw [hp, hp']) (by simp [GState.writers, hp]) (GState.PendKept.of_nil hp)
     hL hL' hmine hz (fun q => by simp [GState.pendHeld, hp', hc q]) htok htok' hmt hht hacc hshrink
-    fun _ h => absurd h (Nat.lt_irrefl 0)
+    (fun _ h => absurd h (Nat.lt_irrefl 0)) hcw
 
 /-- Nothing changes where the view and the bytes stay. -/
 theorem quiet {s s' : GState} (hV : s'.V = s.V) (hrd : s'.rd = s.rd) (x : Nat) : ¬ s.Changed s' x :=
@@ -357,6 +365,47 @@ theorem envFinX (rd : ByteReader) :
   envT (.del (finX rd).toDelStep rfl rfl rfl rfl) rfl rfl rfl rfl rfl rfl rfl mine₁_zero
     (fun _ => Nat.zero_le _) (fun _ h => h) (fun _ h => h) rfl rfl
     (fun x h => absurd h (quiet rfl rfl x)) fun _ _ h => h
+
+/-- **`envT` needs `hcw`**: main's statement, with no premise on the
+post-state's window, fails at `finX`'s step with the post-state's token
+set (`0x777`). Every old hypothesis reads only the global state, the
+call's references or its tokens, all as at `σ₆`, while `OtherStepT`'s
+trusted frame `callWin` asks the token kept. -/
+theorem envT_needs_hcw (rd : ByteReader) :
+    ¬ ∀ {Ψ : RetPolicy} {Q P : Nat → Prop} {cw : Nat → Prop} {c : Nat → Nat} {s s' : RunState},
+      EnvStepX A Ψ Q P (fun _ => 0) c (fun _ => 0) s.g s'.g →
+      s.g.marks = [] → s'.g.marks = [] → s.g.pend = [] → s'.g.pend = [] →
+      s.g.L = [] → s'.g.L = [] → s'.mine = s.mine → (∀ q, s.mine q = 0) →
+      (∀ q, c q ≤ s.g.held q) → (∀ b, ¬ s.mineTok b) → (∀ b, ¬ s.hfTok b) →
+      s'.mineTok = s.mineTok → s'.hfTok = s.hfTok →
+      (∀ x, s.g.Changed s'.g x → DelStep A c s.g s'.g ∧ DelAccess s x) →
+      (∀ x o', s'.g.V.heap x = some o' → s.g.V.heap x = some o') →
+      OtherStepT A Ψ Q P tid cw (fun _ => 0) c (fun _ => 0) s s' := fun h => by
+  have := (h (Ψ := []) (Q := fun _ => False) (P := fun _ => False) (cw := fun _ => False)
+    (s := σ₅ rd) (s' := { σ₆ rd with callWin := some 0x777 })
+    (.del (finX rd).toDelStep rfl rfl rfl rfl) rfl rfl rfl rfl rfl rfl rfl mine₁_zero
+    (fun _ => Nat.zero_le _) (fun _ h => h) (fun _ h => h) rfl rfl
+    (fun x h => absurd h (quiet rfl rfl x)) fun _ _ h => h).callWin
+  simp [σ₅] at this
+
+/-- **`envTG` needs `hcw`**: main's `envT` follows from main's `envTG` as
+the branch's does from the branch's, so `envT_needs_hcw` refutes it. -/
+theorem envTG_needs_hcw (rd : ByteReader) :
+    ¬ ∀ {Ψ : RetPolicy} {Q P : Nat → Prop} {cw : Nat → Prop} {c p : Nat → Nat} {s s' : RunState},
+      EnvStepX A Ψ Q P (fun _ => 0) c p s.g s'.g →
+      s.g.marks = [] → s'.g.marks = [] → s'.g.pend = s.g.pend →
+      s.g.writers = [] → s.g.PendKept s'.g →
+      s.g.L = [] → s'.g.L = [] → s'.mine = s.mine → (∀ q, s.mine q = 0) →
+      (∀ q, c q + s'.g.pendHeld q ≤ s.g.held q) → (∀ b, ¬ s.mineTok b) →
+      (∀ b, ¬ s.hfTok b) → s'.mineTok = s.mineTok → s'.hfTok = s.hfTok →
+      (∀ x, s.g.Changed s'.g x → DelStep A c s.g s'.g ∧ DelAccess s x) →
+      (∀ x o', s'.g.V.heap x = some o' → s.g.V.heap x = some o') →
+      (∀ x, 0 < p x → OtherAccessible (fun _ => 0) s x) →
+      OtherStepT A Ψ Q P tid cw (fun _ => 0) c p s s' := fun h =>
+  envT_needs_hcw rd fun step hm hm' hp hp' hL hL' hmine hz hc htok htok' hmt hht hacc hshrink =>
+    h step hm hm' (by rw [hp, hp']) (by simp [GState.writers, hp]) (GState.PendKept.of_nil hp)
+      hL hL' hmine hz (fun q => by simp [GState.pendHeld, hp', hc q]) htok htok' hmt hht hacc hshrink
+      (fun _ h => absurd h (Nat.lt_irrefl 0))
 
 /-- `W`. -/
 abbrev bW : Obj := box 0

@@ -79,7 +79,7 @@ theorem box_stops : ∃ (pre tail : List RunStep) (st : RunStep), tr = pre ++ st
 /-- The callee's entry when the caller passes all its references is the
 caller's state. -/
 theorem callee_eq : s₀.callee s₀.mine = s₀ := by
-  simp only [RunState.callee, s₀, RunState.mk.injEq, true_and]
+  simp only [RunState.callee, s₀, RunState.mk.injEq, true_and, and_true]
   funext b; simp
 
 /-- and its frame the caller's: the caller keeps nothing. -/
@@ -124,7 +124,7 @@ open LeanObjectModel LeanObjectModelTests.PendingEdge
 private abbrev A : AddrProfile := .aarch64_va48
 
 theorem callee_eq : s₀.callee (fun _ => 0) = s₀ := by
-  simp only [RunState.callee, s₀, RunState.mk.injEq, true_and]
+  simp only [RunState.callee, s₀, RunState.mk.injEq, true_and, and_true]
   funext b; simp
 
 theorem calleeHf_eq : s₀.calleeHf hf (fun _ => 0) = hf := by

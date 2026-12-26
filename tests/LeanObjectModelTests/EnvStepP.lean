@@ -28,7 +28,11 @@ is weakened by SC-2 (3) (`discipline_of_old`: its `reserved` and
 assuming it is stronger and one concluding it weaker; and strengthened by
 THREADLOCAL (its field `threadLocal`, which `discipline_of_old` now takes
 as a premise: a statement assuming it is weaker and one concluding it
-stronger). `EnvStepOld` has `EnvStepP.stale` too (OPSPLIT 2, after the
+stronger); and strengthened by GETWIN-2 (its field `noCallLoan`: nothing in
+flight is lent by the call's own loan, `PendingOp.callLent`, which
+`discipline_of_old` and `Discipline.step` take as a premise, `OtherStep`'s
+field of the same name, which `otherStep_iff_noCallLoan` pairs with `OtherStepOld`; `otherStep_iff` keeps the old equivalence over records with no call lender;
+with no premise it fails, `CallLentWitness.otherStep_iff_needs_noCallLent`). `EnvStepOld` has `EnvStepP.stale` too (OPSPLIT 2, after the
 write permission), so `envStep_iff` compares the permission alone, and
 `OtherStepOld.pend_eq` has the stale primitive's disjunct (`EnvStale`,
 OPSPLIT 2's check-time record, also after it).
@@ -398,7 +402,8 @@ thread's alone (`threadLocal`, a premise here): the old discipline does
 not give it (`LeanObjectModelTests.ThreadLocal.count2_not_threadLocal`: a
 state of every other condition at which it fails). -/
 theorem discipline_of_old {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
-    (h : DisciplineOld Q hf s) (htl : s.ThreadLocal hf) : Discipline Q hf s := by
+    (h : DisciplineOld Q hf s) (htl : s.ThreadLocal hf)
+    (hnc : ∀ op ∈ s.g.pend, op.callLent = false) : Discipline Q hf s := by
   have hr := h.reserved
   have hm := h.markedHidden
   cases h
@@ -407,12 +412,28 @@ theorem discipline_of_old {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
     | exact fun x hx => ⟨(hr x hx).1, fun _ => (hr x hx).2.1, (hr x hx).2.2⟩
     | exact fun x hx => ⟨(hm x hx).1, fun _ => (hm x hx).2.1, (hm x hx).2.2⟩
 
-theorem otherStep_iff {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState} :
-    OtherStepOld A Ψ Q hf c p s s' ↔ OtherStep A Ψ Q hf c p s s' := by
+/-- `OtherStep`'s fields are `OtherStepOld`'s and, since GETWIN-2, its
+`noCallLoan`: no step of another thread changes a record the call's own
+loan lends. -/
+theorem otherStep_iff_noCallLoan {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState} :
+    (OtherStepOld A Ψ Q hf c p s s' ∧
+      ∀ op : PendingOp, op.callLent = true → s'.g.pend.count op = s.g.pend.count op) ↔
+      OtherStep A Ψ Q hf c p s s' := by
   constructor
-  · intro h; cases h; constructor <;> first | assumption | exact envStep_iff.1 ‹_›
-  · intro h; cases h; constructor <;> first | assumption | exact envStep_iff.2 ‹_›
+  · rintro ⟨h, hnc⟩; cases h; constructor <;> first | assumption | exact envStep_iff.1 ‹_›
+  · intro h; refine ⟨?_, h.noCallLoan⟩; cases h; constructor <;> first | assumption | exact envStep_iff.2 ‹_›
 
+
+/-- **The old fields alone are `OtherStep` over records with no call
+lender** (the compatibility statement before GETWIN-2, at the runs it
+covered: no record lent by the call's own loan in flight on either side,
+so `noCallLoan` holds, both counts zero). -/
+theorem otherStep_iff {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
+    (hl : ∀ op : PendingOp, op.callLent = true → op ∉ s.g.pend ∧ op ∉ s'.g.pend) :
+    OtherStepOld A Ψ Q hf c p s s' ↔ OtherStep A Ψ Q hf c p s s' :=
+  ⟨fun h => otherStep_iff_noCallLoan.1 ⟨h, fun op hop => by
+      rw [List.count_eq_zero_of_not_mem (hl op hop).2, List.count_eq_zero_of_not_mem (hl op hop).1]⟩,
+    fun h => (otherStep_iff_noCallLoan.2 h).1⟩
 
 /-! ## The statements kept: the aliases' types are the merged ones
 
@@ -486,7 +507,7 @@ example : type_of% @Discipline.step =
     (hone : (s'.g.marks.filter (·.byCall)).length ≤ 1)
     (hpw : s'.g.PendingWF) (hpp : ∀ x, s'.g.PendReach x → ¬ s'.g.Marked x ∧ ¬ s'.g.Reserved x)
     (hlw : s'.g.LedgerWF) (hwq : ∀ x w b l, .refGet x w b l ∈ s'.g.pend → ¬ Q x)
-    (hsc : s'.g.SharedClosed) (htl : s'.ThreadLocal hf),
+    (hsc : s'.g.SharedClosed) (htl : s'.ThreadLocal hf) (hnc : ∀ op ∈ s'.g.pend, op.callLent = false),
     Rely Q₀ hf s.g.V.heap s'.g.V.heap ∧ Discipline Q hf s' ∧
       ∀ a o o', Q a → s.g.V.heap a = some o → s'.g.V.heap a = some o' → o.1.rc < 0 →
         RelyCount (hf a) o.1.rc o'.1.rc := rfl
@@ -513,7 +534,7 @@ example {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} (h : Discipline Q h
   Discipline.mk h.inv h.markHeld_le h.committed h.present h.notDeleting h.retained h.owned h.staleSource
     h.deletions h.tokens h.reserved h.marked h.reservedLive h.disjoint h.reservedPrivate
     h.markedShared h.pendingEdge h.markedHidden h.callParked h.callMark h.callOne h.pendWF
-    h.pendPublic h.ledgerWF h.winNotQ h.sharedClosed h.threadLocal
+    h.pendPublic h.ledgerWF h.winNotQ h.sharedClosed h.threadLocal h.noCallLoan
 
 example {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState}
     (h : OtherStep A Ψ Q hf c p s s') : s'.mine = s.mine := OtherStep.mine_eq h
@@ -541,6 +562,7 @@ abbrev Q' : Nat → Prop := fun a => a = 0x40 ∨ a = 0x300
 abbrev P₁ : Nat → Prop := (· = 0x40)
 
 theorem disc₀' : Discipline Q' hf s₀ where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := ⟨globalCount_of_check (l := l) (hl := hl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show 0 + hf q ≤ heldOf hl q
@@ -587,7 +609,7 @@ theorem step₁P : OtherStepP A₀ [] Q' P₁ hf c₁ p₁ s₀ s₁ := by
     (fun _ h => by rcases h with h | h <;> cases h), OtherStep.staleRule_of fun _ _ _ _ => rfl,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl,
-    GState.PendKept.of_nil rfl⟩
+    GState.PendKept.of_nil rfl, fun _ _ => rfl⟩
   · rw [c₁_eq]; exact Nat.zero_le _
   · show c₁ q + 0 + hf q ≤ heldOf hl q
     rw [c₁_eq, hf_eq, held_eq]; split <;> split <;> omega
@@ -666,6 +688,7 @@ abbrev Q₂ : Nat → Prop := fun a => a = 0x100 ∨ a = 0x40
 abbrev P₂ : Nat → Prop := (· = 0x100)
 
 theorem discDP : DisciplineP Q₂ P₂ hf σD where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   winNotQ _ _ _ _ h := by simp [σD, sD, sC, s] at h
   inv := ⟨globalCount_of_check (l := l) (hl := [(0x100, 2)]) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
@@ -713,7 +736,13 @@ theorem otherDP : OtherStepP A₀ [] Q₂ P₂ hf (fun _ => 0)
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ hw _ => absurd hw (by simp [σD, sD, sC, s, GState.writers]), rfl, .inr (.inl openD),
-    fun _ h => absurd h (by simp [σD, sD, sC, s])⟩
+    fun _ h => absurd h (by simp [σD, sD, sC, s]),
+    fun op hl => by
+      cases op with
+      | refGet x y b l =>
+        cases l <;> simp [PendingOp.callLent] at hl
+        simp [σD, τD, sD, wD, wC, sC, s, w]
+      | _ => simp [PendingOp.callLent] at hl⟩
   · show 0 + 0 + hf q ≤ sD.held q
     rw [hf_eq, heldD_eq]; split <;> omega
   · rw [GState.markHeld_nil rfl]
@@ -761,6 +790,108 @@ theorem not_disc : ¬ Discipline Q₂ hf τD := fun hd =>
 
 end NonVacuousWindow
 
+/-! ## The old fields admit another thread's step on a call-lent record
+
+`GetWindow`'s opening of a window on `g` (`openD`, another thread's
+step), its record lent instead by the call's own loan (`.call []`,
+`Lender.WinOK`'s call case): every field of `OtherStepOld` holds
+(`otherOldE`, `otherD`'s proof), `OtherStep`'s `noCallLoan` does not, the
+count of the call-lent record going from 0 to 1. So main's
+`otherStep_iff`, with no premise, fails (`otherStep_iff_needs_noCallLent`),
+at every one of its hypotheses: the old statement fails on a step the
+model now excludes, and the restored `otherStep_iff` takes the premise
+that no call-lent record is in flight on either side. -/
+
+namespace CallLentWitness
+
+open LeanObjectModelTests.GlobalInv LeanObjectModelTests.GetWindow
+
+private abbrev A₀ : AddrProfile := .aarch64_va48
+
+/-- `wD`, the window's record lent by the call's own loan. -/
+def wE : GState := { wD with pend := [.refGet 0x100 0x40 .open (.call [])] }
+
+def τE : RunState := ⟨wE, fun _ => 0, fun _ => False, fun _ => False, none⟩
+
+/-- The opening, the record lent by the call's loan. -/
+theorem openE :
+    PendStep A₀ (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) sD wE := by
+  refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gHdr) (size := 16) (l := .call [])
+    rfl (by decide) (by decide) List.not_mem_nil
+    ⟨.inr (.inr ⟨[], rfl, .inl rfl⟩), (fun _ h => by cases h), List.not_mem_nil, fun _ h => by cases h⟩
+    (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
+    writesD (fun _ => by decide)
+  funext q
+  by_cases e : q = 0x40
+  · subst e; decide
+  · simp [wE, wD, wC, w, sD, sC, heldOf, List.lookup, e, beq_false_of_ne e]
+
+theorem pendHeldE_eq (q : Nat) : wE.pendHeld q = if q = 0x40 then 1 else 0 := by
+  by_cases e : q = 0x40
+  · subst e; decide
+  · simp [wE, GState.pendHeld, PendingOp.parked, Lender.parkedAt, e]
+
+theorem winHeldE_eq (q : Nat) : wE.winHeld q = if q = 0x40 then 1 else 0 := by
+  by_cases e : q = 0x40
+  · subst e; decide
+  · simp [wE, GState.winHeld, PendingOp.winParked, e]
+
+/-- **The old fields hold** of the call-lent opening. -/
+theorem otherOldE : OtherStepOld A₀ [] (fun _ => False) hf (fun _ => 0)
+    (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) σD τE := by
+  refine ⟨.pending openE (fun _ _ _ _ _ h => h), RunState.notCall_of_nil rfl rfl fun q => ?_,
+    fun q => ?_, rfl, fun x hx => ?_,
+    fun x o' y hx hy => ?_, fun x o ho hu hne => ?_, fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl,
+    (fun _ h => by rcases h with h | h <;> cases h), fun _ _ _ _ hne => absurd rfl hne,
+    fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ h => absurd h (GState.not_reserved_nil rfl _),
+    fun _ hw _ => absurd hw (by simp [σD, sD, sC, s, GState.writers]), rfl, .inr (.inl openE),
+    fun _ h => absurd h (by simp [σD, sD, sC, s])⟩
+  · show 0 + 0 + hf q ≤ sD.held q
+    rw [hf_eq, heldD_eq]; split <;> omega
+  · rw [GState.markHeld_nil rfl]
+    show 0 + 0 + hf q + 0 + wE.pendHeld q + sD.L.count (.incPending q) ≤
+      sD.held q + min (if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) (wE.winHeld q - sD.winHeld q)
+    rw [hf_eq, heldD_eq, pendHeldE_eq, winHeldE_eq]
+    by_cases e₁ : q = 0x100
+    · subst e₁; decide
+    · by_cases e₂ : q = 0x40
+      · subst e₂; decide
+      · simp [sD, sC, s, e₁, e₂]
+  · have hx' : x = 0x100 ∨ x = 0x40 := by
+      rcases hx with hx | hx
+      · exact .inl (changedD hx)
+      · by_cases e : x = 0x40
+        · exact .inr e
+        · simp [e] at hx
+    rcases hx' with rfl | rfl
+    · exact .inr (.inl (.root (.inl (by decide))))
+    · exact .inr (.inl (.edge (y := 0x100) (.root (.inl (by decide))) rfl (by decide) trivial))
+  · by_cases e : x = 0x100
+    · subst e; cases hx; simp [g0, ObjBody.refs] at hy
+    · rw [show τE.g.V.heap x = σD.g.V.heap x from offD e] at hx; rw [hx] at hy
+      exact absurd hy (Nat.lt_irrefl _)
+  · obtain rfl : x = 0x100 := changedD hne
+    cases ho; exact absurd hu (by decide)
+  · by_cases e : x = 0x100
+    · subst e; cases ho'; simp [g0, ObjBody.refs] at hlt
+    · rw [show τE.g.V.heap x = σD.g.V.heap x from offD e, ho] at ho'; cases ho'
+      exact absurd hlt (Nat.lt_irrefl _)
+
+/-- **… and `OtherStep` does not hold**: its `noCallLoan` fails, the
+call-lent record's count going from 0 to 1. -/
+theorem not_otherE : ¬ OtherStep A₀ [] (fun _ => False) hf (fun _ => 0)
+    (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) σD τE := fun h =>
+  absurd (h.noCallLoan (.refGet 0x100 0x40 .open (.call [])) rfl) (by decide)
+
+/-- **Main's `otherStep_iff` fails** at every one of its hypotheses. -/
+theorem otherStep_iff_needs_noCallLent :
+    ¬ ∀ {Ψ : RetPolicy} {Q : Nat → Prop} {hf c p : Nat → Nat} {s s' : RunState},
+      OtherStepOld A₀ Ψ Q hf c p s s' ↔ OtherStep A₀ Ψ Q hf c p s s' :=
+  fun h => not_otherE (h.mp otherOldE)
+
+end CallLentWitness
+
 
 /-! ## Non-vacuity: an ordinary exchange of a protected ref in `P`
 
@@ -786,6 +917,7 @@ abbrev Q₃ : Nat → Prop := fun a => a = 0x40 ∨ a = 0x100
 abbrev P₃ : Nat → Prop := (· = 0x100)
 
 theorem disc₃ : Discipline Q₃ hf s where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := ⟨globalCount_of_check (l := l) (hl := hl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show 0 + hf q ≤ heldOf hl q
@@ -840,7 +972,7 @@ theorem step₃ : OtherStepP A₀ [] Q₃ P₃ hf c p s s' := by
     fun x o ho hrc hx => ?_, fun x o o' y ho ho' hlt hu _ => ?_, rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h),
       OtherStep.staleRule_of fun _ _ _ _ => rfl,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl, GState.PendKept.of_nil rfl⟩
+    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl, GState.PendKept.of_nil rfl, fun _ _ => rfl⟩
   · show c y ≤ heldOf hl y
     rw [c_eq, held_eq]; (repeat' split) <;> omega
   · -- the stored `v` is multi-threaded already

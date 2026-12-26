@@ -98,6 +98,7 @@ unchanged, the record is the step's own (`PendStep.finish`). -/
 theorem finish_otherP {Ψ : RetPolicy} :
     OtherStepP A Ψ Q (fun _ => False) hf (fun _ => 0) (fun _ => 0) sR sF where
   step := finish_env
+  noCallLoan := fun op hl => by cases op with | refGet x y b l => (cases l <;> simp [PendingOp.callLent] at hl; simp [sF, sR, gF, gR]) | _ => simp [PendingOp.callLent] at hl
   notCall := RunState.notCall_of_nil rfl rfl fun q => by
     show 0 + 0 + hf q ≤ heldOf hl q; have := hf_le q; omega
   notPending q := by
@@ -151,7 +152,7 @@ open LeanObjectModelTests.GlobalInv (heldOf mem_of_lookup)
 /-- `PendingEdge`'s state, the call's thread `1`'s passed test on the box
 recorded. -/
 def sK : RunState := ⟨{ g₀ with pend := .staleCheck 1 0x40 :: P }, fun _ => 0, fun _ => False,
-  fun _ => False⟩
+  fun _ => False, none⟩
 
 /-- The test's record: the box at `-2`, shared and unfrozen. -/
 theorem check_step : PendStepX A (fun _ => 0) (fun _ => 0) s₀.g sK.g :=
@@ -182,7 +183,7 @@ theorem check_accepted {Ψ : RetPolicy} {Q Qm : Nat → Prop} :
     OwnStepS A Ψ Q Qm 1 (· = 0x100) (fun _ => 0) (fun _ => 0) (fun _ => 0) s₀ sK :=
   .check check_step rfl (.inr ⟨W, List.mem_singleton_self _, rfl,
     ⟨⟨0, List.mem_singleton_self _, by decide⟩, fun _ h => by cases h⟩⟩) rfl rfl rfl
-    (GState.callIdle_nil rfl)
+    (GState.callIdle_nil rfl) rfl rfl
 
 /-- **With the copier another thread's, the target is reached by neither**:
 no stable path and no call writer, so the check's access premise fails, -/
@@ -303,11 +304,11 @@ theorem check_rejected {Ψ : RetPolicy} {Q Qm : Nat → Prop} {c p : Nat → Nat
   cases h with
   | prim step => exact hne step.2.2.2.2.2.2.2.2
   | alloc =>
-    rename_i hp
+    rename_i hp _ _
     exact hne hp
   | update step => exact hne step.pend
   | thunk =>
-    rename_i hp
+    rename_i hp _ _
     exact hne hp
   | refx h => exact hne h.pend
   | walk step => exact hne step.pend_eq
@@ -324,6 +325,7 @@ theorem check_rejected {Ψ : RetPolicy} {Q Qm : Nat → Prop} {c p : Nat → Nat
   | writer step own => exact writer_own_rejected own
   | writerSettle step own => exact own
   | writerLand step own => exact own
+  | get h => rcases h.phase with ⟨-, e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩ <;> cases e
 
 end Check
 
@@ -429,10 +431,10 @@ theorem finish_f : PendStepX A (fun _ => 0) (fun _ => 0) gE₂ gE₃ :=
 
 /-- The call's references at each state: both objects, then (parked)
 none, none, then the array. -/
-def sE₀ : RunState := ⟨gE₀, mineE, fun _ => False, fun _ => False⟩
-def sE₁ : RunState := ⟨gE₁, fun _ => 0, fun _ => False, fun _ => False⟩
-def sE₂ : RunState := ⟨gE₂, fun _ => 0, fun _ => False, fun _ => False⟩
-def sE₃ : RunState := ⟨gE₃, heldOf [(0x100, 1)], fun _ => False, fun _ => False⟩
+def sE₀ : RunState := ⟨gE₀, mineE, fun _ => False, fun _ => False, none⟩
+def sE₁ : RunState := ⟨gE₁, fun _ => 0, fun _ => False, fun _ => False, none⟩
+def sE₂ : RunState := ⟨gE₂, fun _ => 0, fun _ => False, fun _ => False, none⟩
+def sE₃ : RunState := ⟨gE₃, heldOf [(0x100, 1)], fun _ => False, fun _ => False, none⟩
 
 variable {cw : Nat → Prop} [DecidablePred cw]
 
@@ -492,7 +494,7 @@ theorem own_start {Ψ : RetPolicy} {Qm : Nat → Prop} (hcw : ∀ d, cw d ↔ d 
       rcases h with h | h
       · exact absurd rfl h
       · exact absurd h (Nat.lt_irrefl 0))
-    (fun _ _ h => h.elim) rfl rfl (GState.callIdle_nil rfl)
+    (fun _ _ h => h.elim) rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 /-- **The store**: the argument's reference moves into the slot. `held`
 and `callPark` drop by one at `0x300`; `mine` stays. -/
@@ -532,7 +534,7 @@ theorem own_store {Ψ : RetPolicy} {Qm : Nat → Prop} (hcw : ∀ d, cw d ↔ d 
           exact .inr (.inr ⟨Wf, List.mem_singleton_self _, (hcw _).2 rfl, .root (.inl (by decide))⟩)
         · exact absurd (by simp [sE₂, gE₂, sE₁, gE₁, gE₀, LeanHeap.set, e]) h
       · exact absurd h (Nat.lt_irrefl 0))
-    (fun _ _ h => h.elim) rfl rfl (GState.callIdle_nil rfl)
+    (fun _ _ h => h.elim) rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 /-- **The finish**: the array back to the call. -/
 theorem own_finish {Ψ : RetPolicy} {Qm : Nat → Prop} (hcw : ∀ d, cw d ↔ d = 0x100) :
@@ -555,7 +557,7 @@ theorem own_finish {Ψ : RetPolicy} {Qm : Nat → Prop} (hcw : ∀ d, cw d ↔ d
       rcases h with h | h
       · exact absurd rfl h
       · exact absurd h (Nat.lt_irrefl 0))
-    (fun _ _ h => h.elim) rfl rfl (GState.callIdle_nil rfl)
+    (fun _ _ h => h.elim) rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 /-- **`mine + callPark` is conserved** as the writer arm's `mine` formula
 gives it: across the start and the finish exactly; across the store it
@@ -629,7 +631,7 @@ theorem fill_early_not_ready : ¬ WF₂.CheckReady (gF 2 WF₂) 0x40 :=
   fun h => absurd (h.2 0x40 rfl) (by decide)
 
 /-- The call holding the box itself. -/
-def sF₂ : RunState := ⟨gF 2 WF₂, heldOf [(0x40, 1)], fun _ => False, fun _ => False⟩
+def sF₂ : RunState := ⟨gF 2 WF₂, heldOf [(0x40, 1)], fun _ => False, fun _ => False, none⟩
 
 theorem fill_v_stable : CallStableReach (fun _ => 0) sF₂ 0x40 := .root (.inl (by decide))
 
@@ -788,7 +790,7 @@ theorem pkA {w : EdgeWriter} (hw : w = WA1 ∨ w = WA2 ∨ w = WF₃) (q : Nat) 
   rcases hw with rfl | rfl | rfl <;> by_cases a : q = 0x100 <;>
     simp [WA1, WA2, WF₃, EdgeWriter.parked, a]
 
-def rA (g : GState) : RunState := ⟨g, fun _ => 0, fun _ => False, fun _ => False⟩
+def rA (g : GState) : RunState := ⟨g, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 /-- Before the start: the call holds the fresh empty array (capacity 3,
 unmarked, its size word 0) and `v`. -/
@@ -823,7 +825,7 @@ theorem parkAS (q : Nat) : gAS.callPark (· = 0x100) q = 0 := by
 parked. -/
 theorem own_startA {Ψ : RetPolicy} {Qm : Nat → Prop} :
     OwnStepS A Ψ (fun _ => False) Qm 1 (· = 0x100) (fun _ => 0) (fun _ => 0) (fun _ => 0)
-      ⟨gAS, hA0, fun _ => False, fun _ => False⟩ (rA gA0) :=
+      ⟨gAS, hA0, fun _ => False, fun _ => False, none⟩ (rA gA0) :=
   .writer startA (own_of (cw := (· = 0x100)) (fun _ => Iff.rfl) fun op hop => by
       simp only [rA, gAS, gA0, List.nil_append, List.mem_singleton] at hop
       exact ⟨_, hop, rfl⟩)
@@ -841,7 +843,7 @@ theorem own_startA {Ψ : RetPolicy} {Qm : Nat → Prop} :
       rcases h with h | h
       · exact absurd rfl h
       · exact absurd h (Nat.lt_irrefl 0))
-    (fun _ _ h => h.elim) rfl rfl (GState.callIdle_nil rfl)
+    (fun _ _ h => h.elim) rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 theorem own_storeA0 {Ψ : RetPolicy} {Qm : Nat → Prop} :
     OwnStepS A Ψ (fun _ => False) Qm 1 (· = 0x100) (fun _ => 0)
@@ -879,7 +881,7 @@ theorem own_storeA0 {Ψ : RetPolicy} {Qm : Nat → Prop} :
           exact .inr (.inr ⟨WA0, List.mem_singleton_self _, rfl, .root (.inl (by decide))⟩)
         · exact absurd (by simp [rA, gA1, gA0, LeanHeap.set, e]) h
       · exact absurd h (Nat.lt_irrefl 0))
-    (fun _ _ h => h.elim) rfl rfl (GState.callIdle_nil rfl)
+    (fun _ _ h => h.elim) rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 theorem not_moves {w : EdgeWriter} (hw : w = WA1 ∨ w = WA2) : w.movesIn 0x40 = false := by
   rcases hw with rfl | rfl <;> decide
@@ -916,7 +918,7 @@ theorem own_storeA1 {Ψ : RetPolicy} {Qm : Nat → Prop} :
           exact .inr (.inr ⟨WA1, List.mem_singleton_self _, rfl, .root (.inl (by decide))⟩)
         · exact absurd (by simp [rA, gA2, gA1, LeanHeap.set, e]) h
       · exact absurd h (Nat.lt_irrefl 0))
-    (fun _ _ h => h.elim) rfl rfl (GState.callIdle_nil rfl)
+    (fun _ _ h => h.elim) rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 theorem own_storeA2 {Ψ : RetPolicy} {Qm : Nat → Prop} :
     OwnStepS A Ψ (fun _ => False) Qm 1 (· = 0x100) (fun _ => 0)
@@ -950,7 +952,7 @@ theorem own_storeA2 {Ψ : RetPolicy} {Qm : Nat → Prop} :
           exact .inr (.inr ⟨WA2, List.mem_singleton_self _, rfl, .root (.inl (by decide))⟩)
         · exact absurd (by simp [rA, gA3, gA2, LeanHeap.set, e]) h
       · exact absurd h (Nat.lt_irrefl 0))
-    (fun _ _ h => h.elim) rfl rfl (GState.callIdle_nil rfl)
+    (fun _ _ h => h.elim) rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 /-- After the stores: the box, and the array with its three slots. -/
 theorem heapA3 : gA3.V.heap = LeanHeap.ofList (lA 3) := funext fun a => by
@@ -996,7 +998,7 @@ theorem own_checkA {Ψ : RetPolicy} {Qm : Nat → Prop} :
     OwnStepS A Ψ (fun _ => False) Qm 1 (· = 0x100) (fun _ => 0) (fun _ => 0) (fun _ => 0)
       (rA gA3) (rA gAC) :=
   .check checkA rfl (.inr ⟨WF₃, List.mem_singleton_self _, rfl,
-    ⟨⟨1, by decide, by decide⟩, fun _ _ => rfl⟩⟩) rfl rfl rfl (GState.callIdle_nil rfl)
+    ⟨⟨1, by decide, by decide⟩, fun _ _ => rfl⟩⟩) rfl rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 /-- The add of 2, both owed slots: the box at `-3`, the references the thread's
 until the writer takes them. -/
@@ -1056,7 +1058,7 @@ theorem landA : WriterLand A 1 WF₃ 0x40 2 gAC gAL :=
 theorem own_landA {Ψ : RetPolicy} {Qm : Nat → Prop} :
     OwnStepS A Ψ (fun _ => False) Qm 1 (· = 0x100) (fun _ => 0) (fun _ => 0) (fun _ => 0)
       (rA gAC) (rA gAL) :=
-  .writerLand landA rfl rfl rfl rfl rfl rfl (GState.callIdle_nil rfl)
+  .writerLand landA rfl rfl rfl rfl rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 /-- The finish: the array back to the call (`v`'s references in its slots). -/
 def gAF : GState := { gAL with pend := [] }
@@ -1071,7 +1073,7 @@ theorem pkAL (q : Nat) : ({ WF₃ with out := [] } : EdgeWriter).parked q = if q
 
 theorem own_finishA {Ψ : RetPolicy} {Qm : Nat → Prop} :
     OwnStepS A Ψ (fun _ => False) Qm 1 (· = 0x100) (fun _ => 0) (fun _ => 0) (fun _ => 0)
-      (rA gAL) ⟨gAF, heldOf [(0x100, 1)], fun _ => False, fun _ => False⟩ :=
+      (rA gAL) ⟨gAF, heldOf [(0x100, 1)], fun _ => False, fun _ => False, none⟩ :=
   .writer finishA (own_of (cw := (· = 0x100)) (fun _ => Iff.rfl) fun op hop => by
       simp only [rA, gAL, gAF, List.append_nil, List.mem_singleton] at hop
       exact ⟨_, hop, rfl⟩)
@@ -1093,14 +1095,14 @@ theorem own_finishA {Ψ : RetPolicy} {Qm : Nat → Prop} :
       rcases h with h | h
       · exact absurd rfl h
       · exact absurd h (Nat.lt_irrefl 0))
-    (fun _ _ h => h.elim) rfl rfl (GState.callIdle_nil rfl)
+    (fun _ _ h => h.elim) rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 /-- **The fill of three is admitted end to end**: its start at the fill's
 exact capacity, its three stores, its test once every slot is stored, its
 add landing in the writer, and its finish. -/
 theorem fill_run {Ψ : RetPolicy} {Qm : Nat → Prop} :
     OwnStepS A Ψ (fun _ => False) Qm 1 (· = 0x100) (fun _ => 0) (fun _ => 0) (fun _ => 0)
-      ⟨gAS, hA0, fun _ => False, fun _ => False⟩ (rA gA0) ∧
+      ⟨gAS, hA0, fun _ => False, fun _ => False, none⟩ (rA gA0) ∧
     OwnStepS A Ψ (fun _ => False) Qm 1 (· = 0x100) (fun _ => 0)
       (fun q => if WA0.movesIn 0x40 && q == 0x40 then 1 else 0) (fun _ => 0) (rA gA0) (rA gA1) ∧
     OwnStepS A Ψ (fun _ => False) Qm 1 (· = 0x100) (fun _ => 0)
@@ -1112,7 +1114,7 @@ theorem fill_run {Ψ : RetPolicy} {Qm : Nat → Prop} :
     OwnStepS A Ψ (fun _ => False) Qm 1 (· = 0x100) (fun _ => 0) (fun _ => 0) (fun _ => 0)
       (rA gAC) (rA gAL) ∧
     OwnStepS A Ψ (fun _ => False) Qm 1 (· = 0x100) (fun _ => 0) (fun _ => 0) (fun _ => 0)
-      (rA gAL) ⟨gAF, heldOf [(0x100, 1)], fun _ => False, fun _ => False⟩ :=
+      (rA gAL) ⟨gAF, heldOf [(0x100, 1)], fun _ => False, fun _ => False, none⟩ :=
   ⟨own_startA, own_storeA0, own_storeA1, own_storeA2, own_checkA, own_landA, own_finishA⟩
 
 end Ready
@@ -1156,14 +1158,14 @@ def gU₄ : GState :=
   { gU₃ with V := { gU₃.V with pending := (0x100, 32) :: gU₃.V.pending },
              raw := (0x100, 32) :: gU₃.raw }
 
-def sU₀ : RunState := ⟨gU₀, mineV, fun _ => False, fun _ => False⟩
-def sU₁ : RunState := ⟨gE₀, mineV, fun _ => False, fun _ => False⟩
-def sU₂ : RunState := ⟨gU₂, mineV, fun _ => False, fun _ => False⟩
-def sU₃ : RunState := ⟨gU₃, mineV, fun _ => False, fun _ => False⟩
+def sU₀ : RunState := ⟨gU₀, mineV, fun _ => False, fun _ => False, none⟩
+def sU₁ : RunState := ⟨gE₀, mineV, fun _ => False, fun _ => False, none⟩
+def sU₂ : RunState := ⟨gU₂, mineV, fun _ => False, fun _ => False, none⟩
+def sU₃ : RunState := ⟨gU₃, mineV, fun _ => False, fun _ => False, none⟩
 /-- The allocated block is the call's token. -/
 def sU₄ : RunState :=
   ⟨gU₄, mineV, fun b => (sU₃.mineTok b ∨ b ∉ gU₃.raw ++ gU₃.resv) ∧ b ∈ gU₄.raw ++ gU₄.resv,
-    fun _ => False⟩
+    fun _ => False, none⟩
 
 theorem R₀_refs (q : Nat) : R₀.2.refs.count q = 0 := by
   rw [show R₀.2.refs = [] by decide]; rfl
@@ -1236,6 +1238,9 @@ theorem env_finish {Ψ : RetPolicy} {Q P : Nat → Prop} :
   callChecks _ := by simp [sU₀, sU₁, gU₀, gE₀]
   callWriters _ h := absurd h List.not_mem_nil
   checkAccess _ _ h := by simp [sU₀, sU₁, gU₀, gE₀] at h
+  callWin := rfl
+  callWinRec _ h := by simp [sU₀, gU₀, gE₀] at h
+  noCallLoan op hl := by cases op <;> simp [PendingOp.callLent, sU₀, sU₁, gU₀, gE₀] at hl ⊢
 
 theorem heapU₂ {x : Nat} (hx : x ≠ 0x100) : gU₂.V.heap x = gE₀.V.heap x := by
   simp [gU₂, gE₀, AllocView.retire, LeanHeap.erase, hx]
@@ -1294,6 +1299,9 @@ theorem env_retire {Ψ : RetPolicy} {Q P : Nat → Prop} :
   callChecks _ := rfl
   callWriters _ _ := rfl
   checkAccess _ _ h := absurd h (Nat.lt_irrefl _)
+  callWin := rfl
+  callWinRec _ _ _ _ := rfl
+  noCallLoan _ _ := rfl
 
 theorem freeU : AllocStep A (fun _ => 0) (fun _ => 0) gU₂ gU₃ :=
   .free (p := 0x100) (n := R₀.extent) (.inl (by decide)) (by decide) rfl (fun _ _ => rfl)
@@ -1336,6 +1344,9 @@ theorem env_free {Ψ : RetPolicy} {Q P : Nat → Prop} :
   callChecks _ := rfl
   callWriters _ _ := rfl
   checkAccess _ _ h := absurd h (Nat.lt_irrefl _)
+  callWin := rfl
+  callWinRec _ _ _ _ := rfl
+  noCallLoan _ _ := rfl
 
 /-! ### The call's allocation -/
 
@@ -1362,7 +1373,7 @@ theorem own_alloc {Ψ : RetPolicy} {Qm : Nat → Prop} {cw : Nat → Prop} [Deci
       change gU₃.V.heap x = some o at h'
       change gU₃.V.heap x = none at h
       rw [h] at h'; cases h')
-    (fun _ _ h => h.elim) rfl (GState.callIdle_nil rfl) rfl
+    (fun _ _ h => h.elim) rfl (GState.callIdle_nil rfl) rfl rfl rfl
 
 theorem publishU : gE₀.V = gU₄.V.publish 0x100 R₀ := by
   show VE = AllocView.publish _ _ _
@@ -1414,7 +1425,7 @@ theorem own_adopt {Ψ : RetPolicy} {Qm : Nat → Prop} {cw : Nat → Prop} [Deci
         rw [show gU₄.V.heap x = LeanHeap.ofList lE x by
           simp [gU₄, gU₃, gU₂, gE₀, VE, AllocView.retire, LeanHeap.erase, e]] at h
         rw [h] at h'; cases h')
-    (fun _ _ h => h.elim) rfl (GState.callIdle_nil rfl) rfl
+    (fun _ _ h => h.elim) rfl (GState.callIdle_nil rfl) rfl rfl rfl
 
 /-! ### The adoption with its size word already written
 
@@ -1468,14 +1479,14 @@ theorem own_adopt_sized {Ψ : RetPolicy} {Qm : Nat → Prop} {cw : Nat → Prop}
         rw [show gU₄.V.heap x = LeanHeap.ofList lE x by
           simp [gU₄, gU₃, gU₂, gE₀, VE, AllocView.retire, LeanHeap.erase, e]] at h
         rw [h] at h'; cases h')
-    (fun _ _ h => h.elim) rfl (GState.callIdle_nil rfl) rfl
+    (fun _ _ h => h.elim) rfl (GState.callIdle_nil rfl) rfl rfl rfl
 
 /-- **Its image in the projection is the new split step**: an adoption of an
 empty array not encoded at the step's bytes. -/
 theorem adopt_sized_split :
     OwnStepS.Split A 1 (fun q => R₀.2.refs.count q) (single 0x100) sU₄S sE₀S :=
-  .inr (.inr (.inr (.inr (.inr (.inr ⟨adoptU_sized, 0x100, R₀, 1, by decide, rfl, rfl,
-    ⟨1, Nat.le_refl _, by decide⟩, fun h => not_objAt_sized h.1⟩)))))
+  .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨adoptU_sized, 0x100, R₀, 1, by decide, rfl, rfl,
+    ⟨1, Nat.le_refl _, by decide⟩, fun h => not_objAt_sized h.1⟩))))))
 
 /-- **The discipline carried across it**: from the state before at any
 bytes (`DisciplineS.withRd`) to the state after. -/
@@ -1498,7 +1509,7 @@ of `DisciplineS` with a writer of the call's in flight (`disc_writer`,
 
 /-- **A merged discipline is one at no writer of the call's.** -/
 theorem rdiscS : DisciplineS OwnApply.rQ (fun _ => False) OwnApply.rhf [] OwnApply.rs :=
-  DisciplineS.iff_nil.mpr OwnApply.rdisc
+  (DisciplineS.iff_nil rfl).mpr OwnApply.rdisc
 
 /-- The heap before the adoption: the fill argument and the other thread's
 empty array, the freed block's address empty. -/
@@ -1529,6 +1540,7 @@ theorem mineV_le (q : Nat) : mineV q + 0 ≤ gU₄.held q := by
 argument `0x300`, unshared and reached by no other thread; the other
 thread holds the shared empty array; the freed block is the call's token. -/
 theorem discU₄ : Discipline (fun _ => False) (fun _ => 0) sU₄ where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv gU₄.V gU₄.held [] [] from
     ⟨by rw [heapU₄, heldU₄]; exact globalCount_of_check (l := lU) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl mineV_le
@@ -1564,7 +1576,7 @@ theorem discU₄ : Discipline (fun _ => False) (fun _ => 0) sU₄ where
 `discU₄` at no writer of the call's. -/
 theorem discipline_sized_nil :
     DisciplineS (fun _ => False) (fun _ => False) (fun _ => 0) [] sE₀S := by
-  have h := discipline_sized (Ψ := []) (DisciplineS.iff_nil.mpr discU₄)
+  have h := discipline_sized (Ψ := []) ((DisciplineS.iff_nil rfl).mpr discU₄)
   rwa [callW_nil_of (g := sU₄S.g) (g' := sE₀S.g) rfl []] at h
 
 theorem parkedWf (q : Nat) : Wf.parked q = (if q = 0x100 then 1 else 0) + if q = 0x300 then 1 else 0 := by
@@ -1591,7 +1603,7 @@ theorem disc_writer :
     (fun q => by
       show Wf.parked q ≤ mineE q
       rw [parkedWf, mineE_eq]; omega)
-    rfl rfl (GState.callIdle_nil rfl)
+    rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 /-! ### The run -/
 
@@ -1738,7 +1750,7 @@ theorem own_startS {cw : Nat → Prop} [DecidablePred cw] {Ψ : RetPolicy} {Qm :
       rcases h with h | h
       · exact absurd rfl h
       · exact absurd h (Nat.lt_irrefl 0))
-    (fun _ _ h => h.elim) rfl rfl (GState.callIdle_nil rfl)
+    (fun _ _ h => h.elim) rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 /-- An adoption between the states of the call's allocation is at `0x100`. -/
 theorem adopt_x {g g' : GState} {x n : Nat} (h0 : g.V.heap = gU₄.V.heap) (h1 : g'.V.heap = gE₀.V.heap)
@@ -1870,6 +1882,9 @@ theorem env_stutter {Ψ : RetPolicy} {Q P : Nat → Prop} :
   callChecks _ := rfl
   callWriters _ _ := rfl
   checkAccess _ _ h := absurd h (Nat.lt_irrefl _)
+  callWin := rfl
+  callWinRec _ _ _ _ := rfl
+  noCallLoan _ _ := rfl
 
 /-- **The tie across another thread's step**: the sized adoption, a step
 of another thread, then the start, is a `SeqT` run (`RunStep.NextOwn`
@@ -1937,7 +1952,7 @@ theorem own_adopt_C {Ψ : RetPolicy} {Qm : Nat → Prop} {cw : Nat → Prop} [De
         rw [show gU₄.V.heap x = LeanHeap.ofList lE x by
           simp [gU₄, gU₃, gU₂, gE₀, VE, AllocView.retire, LeanHeap.erase, e]] at h
         rw [h] at h'; cases h')
-    (fun _ _ h => h.elim) rfl (GState.callIdle_nil rfl) rfl
+    (fun _ _ h => h.elim) rfl (GState.callIdle_nil rfl) rfl rfl rfl
 
 /-- The copy's start, size 0, from the sized adoption's bytes: it writes
 the word back to 0. -/
@@ -1980,7 +1995,7 @@ theorem own_start_o {cw : Nat → Prop} [DecidablePred cw] {Ψ : RetPolicy} {Qm 
       rcases h with h | h
       · exact absurd rfl h
       · exact absurd h (Nat.lt_irrefl 0))
-    (fun _ _ h => h.elim) rfl rfl (GState.callIdle_nil rfl)
+    (fun _ _ h => h.elim) rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 /-- The trace of the sized adoption and the copy's start at size 0. -/
 def trC : List RunStep :=
@@ -2060,7 +2075,7 @@ theorem own_adopt_H {Ψ : RetPolicy} {Qm : Nat → Prop} {cw : Nat → Prop} [De
         rw [show gU₄.V.heap x = LeanHeap.ofList lE x by
           simp [gU₄, gU₃, gU₂, gE₀, VE, AllocView.retire, LeanHeap.erase, e]] at h
         rw [h] at h'; cases h')
-    (fun _ _ h => h.elim) rfl (GState.callIdle_nil rfl) rfl
+    (fun _ _ h => h.elim) rfl (GState.callIdle_nil rfl) rfl rfl rfl
 
 /-- The copy's start, size 0, from the encoded adoption's bytes, its word
 0. -/
@@ -2095,7 +2110,7 @@ theorem own_start_o₀ {cw : Nat → Prop} [DecidablePred cw] {Ψ : RetPolicy} {
       rcases h with h | h
       · exact absurd rfl h
       · exact absurd h (Nat.lt_irrefl 0))
-    (fun _ _ h => h.elim) rfl rfl (GState.callIdle_nil rfl)
+    (fun _ _ h => h.elim) rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 /-- The start of size 0 finds the word at 0. -/
 theorem startsO : sE₀H.g.StartsSized sU₀.g := fun w hw _ => by
@@ -2206,7 +2221,7 @@ theorem own_allocS {Ψ : RetPolicy} {Qm : Nat → Prop} {cw : Nat → Prop} [Dec
       change gU₃.V.heap x = some o at h'
       change gU₃.V.heap x = none at h
       rw [h] at h'; cases h')
-    (fun _ _ h => h.elim) rfl (GState.callIdle_nil rfl) rfl
+    (fun _ _ h => h.elim) rfl (GState.callIdle_nil rfl) rfl rfl rfl
 
 /-- No adoption at the store: the array's body gains its slot. -/
 theorem store_no_adopt (x n : Nat) : ¬ sE₁.g.AdoptsAhead sE₂.g x n := fun h => by

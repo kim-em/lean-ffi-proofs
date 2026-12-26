@@ -251,7 +251,7 @@ def zV : AllocView := ⟨.ofList zl, [], [(0x40, 8)]⟩
 
 def zrd : ByteReader := readerOf zl
 
-def zs : RunState := ⟨⟨zV, zrd, xheld, [], [], [], [], [], [], []⟩, xmine, fun _ => False, fun _ => False⟩
+def zs : RunState := ⟨⟨zV, zrd, xheld, [], [], [], [], [], [], []⟩, xmine, fun _ => False, fun _ => False, none⟩
 
 theorem zwf : zV.WF A zrd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -279,6 +279,7 @@ theorem not_reach_zX {roots : Nat → Prop} (hr : ¬ roots 0x40) :
 theorem zs_at : zs.g.V.heap 0x40 = some zX := rfl
 
 theorem zdisc : Discipline xQ xhf zs where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv zV xheld [] [] from
     ⟨globalCount_of_check (l := zl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => xsum q
@@ -432,7 +433,7 @@ def rV : AllocView := ⟨.ofList rl, [], [(0x40, 16)]⟩
 
 def rrd : ByteReader := readerOf rl
 
-def rs : RunState := ⟨⟨rV, rrd, xheld, [], [], [], [], [], [], []⟩, xmine, fun _ => False, fun _ => False⟩
+def rs : RunState := ⟨⟨rV, rrd, xheld, [], [], [], [], [], [], []⟩, xmine, fun _ => False, fun _ => False, none⟩
 
 theorem rwf : rV.WF A rrd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -460,6 +461,7 @@ theorem not_reach_rX {roots : Nat → Prop} (hr : ¬ roots 0x40) :
 theorem rs_at : rs.g.V.heap 0x40 = some rX := rfl
 
 theorem rdisc : Discipline xQ xhf rs where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv rV xheld [] [] from
     ⟨globalCount_of_check (l := rl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => xsum q
@@ -529,7 +531,7 @@ def swapR (τ : RunState) : RunState :=
   ⟨⟨{ τ.g.V with heap := τ.g.V.heap.set 0x40 rE }, writeBytes τ.g.rd 0x40 rE.encode,
     τ.g.held, τ.g.L, τ.g.D, τ.g.dels, τ.g.raw,
     τ.g.resv, τ.g.marks, τ.g.pend⟩,
-    τ.mine, τ.mineTok, τ.hfTok⟩
+    τ.mine, τ.mineTok, τ.hfTok, τ.callWin⟩
 
 /-- **The call's own marking of the lent ref, then its exchange**: the
 mark segment ends at `rM` (`MarkSegment.solo`); from there the exchange is

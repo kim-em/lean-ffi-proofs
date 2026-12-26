@@ -78,10 +78,10 @@ def mineR : Nat → Nat := fun q => if q = 0x100 then 1 else 0
 def hf : Nat → Nat := fun _ => 0
 
 def s₀ : RunState := ⟨⟨V₀, fun _ => none, held₀, [], [], [], [], [], [], []⟩, mineR,
-  fun _ => False, fun _ => False⟩
+  fun _ => False, fun _ => False, none⟩
 
 def s₁ : RunState := ⟨⟨V₁, fun _ => none, held₁, [], [], [], [], [], [], []⟩, mineR,
-  fun _ => False, fun _ => False⟩
+  fun _ => False, fun _ => False, none⟩
 
 /-! ## Before the step: the call reaches `a` through fixed slots -/
 
@@ -185,6 +185,9 @@ theorem step : OtherStepT A [] (fun _ => False) (fun _ => False) 1 (· ∈ ([] :
   callChecks _ := rfl
   callWriters _ _ := rfl
   checkAccess _ _ h := absurd h (Nat.lt_irrefl _)
+  callWin := rfl
+  callWinRec _ _ _ _ := rfl
+  noCallLoan _ _ := rfl
 
 /-! ## After the step: the call does not reach `a` -/
 
@@ -284,9 +287,9 @@ def mineU : Nat → Nat := heldOf [(0x100, 1)]
 
 def pU : Nat → Nat := fun q => if q = 0x40 then 1 else 0
 
-def r₀ : RunState := ⟨g₀, mineU, fun _ => False, fun _ => False⟩
-def r₁ : RunState := ⟨g₁, mineU, fun _ => False, fun _ => False⟩
-def r₂ : RunState := ⟨g₂, fun q => mineU q + pU q, fun _ => False, fun _ => False⟩
+def r₀ : RunState := ⟨g₀, mineU, fun _ => False, fun _ => False, none⟩
+def r₁ : RunState := ⟨g₁, mineU, fun _ => False, fun _ => False, none⟩
+def r₂ : RunState := ⟨g₂, fun q => mineU q + pU q, fun _ => False, fun _ => False, none⟩
 
 /-- **The call reaches the box through fixed slots**: the ref is
 unshared, so its word is fixed. -/
@@ -305,7 +308,7 @@ theorem check_own {Ψ : RetPolicy} {Q Qm : Nat → Prop} :
     OwnStepS A Ψ Q Qm 0 (fun _ => False) hf (fun _ => 0) (fun _ => 0) r₀ r₁ :=
   .check check_step rfl
     (.inl ⟨fun _ h => absurd h (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), reachU⟩)
-    rfl rfl rfl (GState.callIdle_nil rfl)
+    rfl rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 theorem held_I (q : Nat) : heldOf [(0x100, 1), (0x40, 1)] q = heldOf [(0x100, 1)] q + pU q - 0 := by
   by_cases e : q = 0x40
@@ -341,14 +344,14 @@ theorem land_step : CheckedLand A 0 0x40 1 g₁ g₂ :=
 theorem land_own {Ψ : RetPolicy} {Q Qm : Nat → Prop} :
     OwnStepS A Ψ Q Qm 0 (fun _ => False) hf (fun _ => 0) pU r₁ r₂ :=
   .land land_step rfl rfl (CallStableReach.check (s := r₀) (s' := r₁) check_step rfl rfl reachU).callAccessible rfl rfl rfl
-    (GState.callIdle_nil rfl)
+    (GState.callIdle_nil rfl) rfl rfl
 
 /-! ### Another thread cannot open a check on the box -/
 
 /-- Another thread's test on the box, from `r₀`. -/
 def gE : GState := { g₀ with pend := [.staleCheck 1 0x40] }
 
-def rE : RunState := ⟨gE, mineU, fun _ => False, fun _ => False⟩
+def rE : RunState := ⟨gE, mineU, fun _ => False, fun _ => False, none⟩
 
 theorem env_check_step : PendStepX A (fun _ => 0) (fun _ => 0) g₀ gE :=
   .staleCheck (o := RelySteps.box (-1)) (by decide) (by decide) List.not_mem_nil rfl
@@ -388,10 +391,10 @@ theorem env_check_rejected {Ψ : RetPolicy} {Q P : Nat → Prop} {c p : Nat → 
 anything: the box's one reference is the dying ref's word. -/
 def gD : GState := ⟨Vw (-1) refU, rdR (-1), heldOf [], [], [0x100], [], [], [], [], []⟩
 
-def rD : RunState := ⟨gD, fun _ => 0, fun _ => False, fun _ => False⟩
+def rD : RunState := ⟨gD, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 def rDE : RunState := ⟨{ gD with pend := [.staleCheck 1 0x40] }, fun _ => 0, fun _ => False,
-  fun _ => False⟩
+  fun _ => False, none⟩
 
 /-- The box is reached from the deletion list, -/
 theorem del_reach : DelAccess rD 0x40 :=

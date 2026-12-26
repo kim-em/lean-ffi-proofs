@@ -265,9 +265,10 @@ abbrev Q : Nat → Prop := (· = 0x40)
 /-- The state: the child on the deletion list. -/
 def s (rd : ByteReader) : RunState :=
   ⟨⟨V, rd, heldOf [(0x40, 2)], [], [0x80], [⟨none, [0x80], none⟩], [], [], [], []⟩, mine,
-      fun _ => False, fun _ => False⟩
+      fun _ => False, fun _ => False, none⟩
 
 theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv V (heldOf [(0x40, 2)]) [] [0x80] from
     ⟨globalCount_of_check (l := l) (hl := [(0x40, 2)]) (D := [0x80]) (by decide),
       fun a h => by
@@ -395,9 +396,10 @@ def rd : ByteReader := fun x => if x = 0xa1 then some 0x79 else readerOf l x
 
 /-- The state: the other thread holds its string's one reference. -/
 def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x40, 2), (0x80, 1)], [], [], [], [], [], [], []⟩, mine,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, none⟩
 
 theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv V (heldOf [(0x40, 2), (0x80, 1)]) [] [] from
     ⟨globalCount_of_check (l := l) (hl := [(0x40, 2), (0x80, 1)]) (D := []) (by decide),
       fun _ h => by cases h⟩
@@ -533,9 +535,10 @@ abbrev Q : Nat → Prop := (· = 0x40)
 def V : AllocView := ⟨.ofList l, [], [(0x400, 16), (0x40, 16)]⟩
 
 def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x400, 1)], [], [], [], [], [], [], []⟩, fun _ => 0,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, none⟩
 
 theorem discipline (rd : ByteReader) : Discipline Q hf (s rd) where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := RelySteps.Retain.discipline.inv
   markHeld_le := RunState.markHeld_le_of_nil rfl RelySteps.Retain.discipline.held_ge
   committed := RelySteps.Retain.discipline.committed
@@ -621,7 +624,7 @@ abbrev Q : Nat → Prop := (· = 0x40)
 def V : AllocView := ⟨.ofList l, [], [(0x400, 16), (0x40, 16)]⟩
 
 def s (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf [(0x400, 1)], [], [], [], [], [], [], []⟩, fun _ => 0,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, none⟩
 
 theorem heap_rc {a : Nat} {o : Obj} (ha : V.heap a = some o) : o.1.rc = 1 := by
   have := mem_of_lookup (l := l) ha
@@ -650,6 +653,7 @@ theorem inv : GlobalInv V (heldOf [(0x400, 1)]) [] [] :=
   ⟨globalCount_of_check (l := l) (hl := [(0x400, 1)]) (by decide), fun _ h => by cases h⟩
 
 theorem discipline (rd : ByteReader) : Discipline Q hf (s rd) where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := inv
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show 0 + heldOf [(0x400, 1)] q ≤ heldOf [(0x400, 1)] q

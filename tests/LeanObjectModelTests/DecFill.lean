@@ -58,7 +58,7 @@ def g₂ : GState :=
 /-- and its finish. -/
 def g₃ : GState := { g₂ with pend := [] }
 
-def st (g : GState) : RunState := ⟨g, fun q => if q = 0x100 then 1 else 0, fun _ => False, fun _ => False⟩
+def st (g : GState) : RunState := ⟨g, fun q => if q = 0x100 then 1 else 0, fun _ => False, fun _ => False, none⟩
 
 /-- The cursors: the fill bound `.allocated`, `.started` at 0 and 1 stored, then unbound. -/
 def cur₀ (rest : List DecAct) : DecCursor :=

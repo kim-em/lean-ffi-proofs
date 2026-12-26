@@ -231,7 +231,7 @@ def heldPre : Nat → Nat := heldOf [(0x400, 1), (0x40, 1)]
 
 /-- The run's first state: the call holds nothing yet. -/
 def sPre (rd : ByteReader) : RunState := ⟨⟨VPre, setRcBytes rd (-2), heldPre, [], [], [], [], [], [], []⟩, fun _ => 0,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, none⟩
 
 theorem countWordPre (rd : ByteReader) : CountWordAt A VPre (setRcBytes rd (-2)) 0x40 :=
   LeanObjectModelTests.ArrayGlobal.countWordAt_ofList (o := box (-2)) rfl (by decide)
@@ -793,12 +793,12 @@ theorem consumed_le (q : Nat) : single 0x400 q ≤ mine₀ q := by
   · subst h; decide
   · simp [single_ne h]
 
-theorem root_K {g : GState} : CallAccessible hf₀ { g := g, mine := mine₀ } 0x400 :=
+theorem root_K {g : GState} : CallAccessible hf₀ { g := g, mine := mine₀, callWin := none } 0x400 :=
   .root (.inl (show 0 < mine₀ 0x400 + 0 by decide))
 
 /-- The call's drop of `K` first: the live decrement. -/
 theorem own₁ {rd : ByteReader} (hV : V₀.WF A rd) :
-    OwnStep A [] Q₀ hf₀ (single 0x400) (fun _ => 0) { g := g₀ rd, mine := mine₀ } { g := g₁ rd, mine := mine₁ } := by
+    OwnStep A [] Q₀ hf₀ (single 0x400) (fun _ => 0) { g := g₀ rd, mine := mine₀, callWin := none } { g := g₁ rd, mine := mine₁, callWin := none } := by
   refine .prim (step₁ hV) (fun _ _ h => h.elim) consumed_le rfl (fun x hx => ?_) rfl rfl
     (GState.callIdle_nil rfl)
   by_cases h1 : x = 0x400
@@ -813,7 +813,7 @@ theorem own₁ {rd : ByteReader} (hV : V₀.WF A rd) :
 /-- The call's drop of `K` second: it frees `K` and decrements the box,
 which `K`'s owning edge reaches. -/
 theorem own₂ {rd : ByteReader} (hV : V₀.WF A rd) :
-    OwnStep A [] Q₀ hf₀ (single 0x400) (fun _ => 0) { g := g₁ rd, mine := mine₀ } { g := g₂ rd, mine := mine₁ } := by
+    OwnStep A [] Q₀ hf₀ (single 0x400) (fun _ => 0) { g := g₁ rd, mine := mine₀, callWin := none } { g := g₂ rd, mine := mine₁, callWin := none } := by
   refine .prim (step₂ hV) (fun _ _ h => h.elim) consumed_le rfl (fun x hx => ?_) rfl rfl
     (GState.callIdle_nil rfl)
   by_cases h1 : x = 0x400
@@ -834,11 +834,11 @@ theorem own₂ {rd : ByteReader} (hV : V₀.WF A rd) :
 /-- The call drops first: its step is the live decrement, after which it
 holds nothing. -/
 def trFirst (rd : ByteReader) : List RunStep :=
-  [⟨true, single 0x400, fun _ => 0, { g := g₁ rd, mine := mine₁ }⟩, ⟨false, single 0x400, fun _ => 0, { g := g₂ rd, mine := mine₁ }⟩]
+  [⟨true, single 0x400, fun _ => 0, { g := g₁ rd, mine := mine₁, callWin := none }⟩, ⟨false, single 0x400, fun _ => 0, { g := g₂ rd, mine := mine₁, callWin := none }⟩]
 
 /-- The call drops second: its step frees `K`. -/
 def trSecond (rd : ByteReader) : List RunStep :=
-  [⟨false, single 0x400, fun _ => 0, { g := g₁ rd, mine := mine₀ }⟩, ⟨true, single 0x400, fun _ => 0, { g := g₂ rd, mine := mine₁ }⟩]
+  [⟨false, single 0x400, fun _ => 0, { g := g₁ rd, mine := mine₀, callWin := none }⟩, ⟨true, single 0x400, fun _ => 0, { g := g₂ rd, mine := mine₁, callWin := none }⟩]
 
 /-- The initial state is of the global invariant. -/
 theorem inv₀ (rd : ByteReader) : (g₀ rd).Inv :=
@@ -852,11 +852,11 @@ abbrev OwnInv : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Pr
 ledgers and totals (the same `GRun` indices) and different traces. -/
 theorem runs {rd : ByteReader} (hV : V₀.WF A rd) :
     TRun OwnInv Env (trFirst rd) (fun q => single 0x400 q + (fun _ => 0) q)
-      (fun q => (fun _ => 0) q + (fun _ => 0) q) { g := g₀ rd, mine := mine₀ }
-      { g := g₂ rd, mine := mine₁ } ∧
+      (fun q => (fun _ => 0) q + (fun _ => 0) q) { g := g₀ rd, mine := mine₀, callWin := none }
+      { g := g₂ rd, mine := mine₁, callWin := none } ∧
     TRun OwnInv Env (trSecond rd) (fun q => single 0x400 q + (fun _ => 0) q)
-      (fun q => (fun _ => 0) q + (fun _ => 0) q) { g := g₀ rd, mine := mine₀ }
-      { g := g₂ rd, mine := mine₁ } ∧
+      (fun q => (fun _ => 0) q + (fun _ => 0) q) { g := g₀ rd, mine := mine₀, callWin := none }
+      { g := g₂ rd, mine := mine₁, callWin := none } ∧
     trFirst rd ≠ trSecond rd :=
   ⟨.own ⟨own₁ hV, inv₀ rd⟩ (.env (step₂ hV) (.done _)),
     .env (step₁ hV) (.own ⟨own₂ hV, (step₁ hV).inv⟩ (.done _)), fun h => by cases h⟩
@@ -886,7 +886,7 @@ variable {own env : (Nat → Nat) → (Nat → Nat) → RunState → RunState �
 
 /-- When the call drops first, its change on the box is `0`. -/
 theorem first_box {rd : ByteReader} {c p : Nat → Nat} {d : Nat → Int}
-    (h : ARun own env (trFirst rd) c p d { g := g₀ rd, mine := mine₀ } { g := g₂ rd, mine := mine₁ }) : d 0x40 = 0 := by
+    (h : ARun own env (trFirst rd) c p d { g := g₀ rd, mine := mine₀, callWin := none } { g := g₂ rd, mine := mine₁, callWin := none }) : d 0x40 = 0 := by
   cases h with
   | own _ ha h' =>
     cases h' with
@@ -903,7 +903,7 @@ theorem first_box {rd : ByteReader} {c p : Nat → Nat} {d : Nat → Int}
 /-- When the call drops second, its drop frees `K`, and its change on the
 box is `-1`. -/
 theorem second_box {rd : ByteReader} {c p : Nat → Nat} {d : Nat → Int}
-    (h : ARun own env (trSecond rd) c p d { g := g₀ rd, mine := mine₀ } { g := g₂ rd, mine := mine₁ }) : d 0x40 = -1 := by
+    (h : ARun own env (trSecond rd) c p d { g := g₀ rd, mine := mine₀, callWin := none } { g := g₂ rd, mine := mine₁, callWin := none }) : d 0x40 = -1 := by
   cases h with
   | env _ h' =>
     cases h' with
@@ -923,9 +923,9 @@ the changes differ on the box: `0` when the call drops first, `-1` when
 it drops second. -/
 theorem orders {rd : ByteReader} (hV : V₀.WF A rd) :
     ∃ d₁ d₂, ARun (OwnStep A [] Q₀ hf₀) Env (trFirst rd) (fun q => single 0x400 q + (fun _ => 0) q)
-        (fun q => (fun _ => 0) q + (fun _ => 0) q) d₁ { g := g₀ rd, mine := mine₀ } { g := g₂ rd, mine := mine₁ } ∧
+        (fun q => (fun _ => 0) q + (fun _ => 0) q) d₁ { g := g₀ rd, mine := mine₀, callWin := none } { g := g₂ rd, mine := mine₁, callWin := none } ∧
       ARun (OwnStep A [] Q₀ hf₀) Env (trSecond rd) (fun q => single 0x400 q + (fun _ => 0) q)
-        (fun q => (fun _ => 0) q + (fun _ => 0) q) d₂ { g := g₀ rd, mine := mine₀ } { g := g₂ rd, mine := mine₁ } ∧
+        (fun q => (fun _ => 0) q + (fun _ => 0) q) d₂ { g := g₀ rd, mine := mine₀, callWin := none } { g := g₂ rd, mine := mine₁, callWin := none } ∧
       d₁ 0x40 = 0 ∧ d₂ 0x40 = -1 ∧ d₁ ≠ d₂ := by
   obtain ⟨hA, hB, -⟩ := runs hV
   obtain ⟨d₁, h₁⟩ := hA.accounting
@@ -936,15 +936,15 @@ theorem orders {rd : ByteReader} (hV : V₀.WF A rd) :
 
 /-- Uniqueness on each trace, from the same initial state. -/
 example {rd : ByteReader} {c p c' p' : Nat → Nat} {d d' : Nat → Int}
-    (h : ARun (OwnStep A [] Q₀ hf₀) Env (trSecond rd) c p d { g := g₀ rd, mine := mine₀ } { g := g₂ rd, mine := mine₁ })
-    (h' : ARun (OwnStep A [] Q₀ hf₀) Env (trSecond rd) c' p' d' { g := g₀ rd, mine := mine₀ } { g := g₂ rd, mine := mine₁ }) :
+    (h : ARun (OwnStep A [] Q₀ hf₀) Env (trSecond rd) c p d { g := g₀ rd, mine := mine₀, callWin := none } { g := g₂ rd, mine := mine₁, callWin := none })
+    (h' : ARun (OwnStep A [] Q₀ hf₀) Env (trSecond rd) c' p' d' { g := g₀ rd, mine := mine₀, callWin := none } { g := g₂ rd, mine := mine₁, callWin := none }) :
     d = d' := h.unique h'
 
 example : ∃ (rd : ByteReader) (d₁ d₂ : Nat → Int),
     ARun (OwnStep A [] Q₀ hf₀) Env (trFirst rd) (fun q => single 0x400 q + (fun _ => 0) q)
-        (fun q => (fun _ => 0) q + (fun _ => 0) q) d₁ { g := g₀ rd, mine := mine₀ } { g := g₂ rd, mine := mine₁ } ∧
+        (fun q => (fun _ => 0) q + (fun _ => 0) q) d₁ { g := g₀ rd, mine := mine₀, callWin := none } { g := g₂ rd, mine := mine₁, callWin := none } ∧
       ARun (OwnStep A [] Q₀ hf₀) Env (trSecond rd) (fun q => single 0x400 q + (fun _ => 0) q)
-        (fun q => (fun _ => 0) q + (fun _ => 0) q) d₂ { g := g₀ rd, mine := mine₀ } { g := g₂ rd, mine := mine₁ } ∧ d₁ ≠ d₂ := by
+        (fun q => (fun _ => 0) q + (fun _ => 0) q) d₂ { g := g₀ rd, mine := mine₀, callWin := none } { g := g₂ rd, mine := mine₁, callWin := none } ∧ d₁ ≠ d₂ := by
   obtain ⟨rd, hV⟩ := wf₀
   obtain ⟨d₁, d₂, h₁, h₂, -, -, h⟩ := orders hV
   exact ⟨rd, d₁, d₂, h₁, h₂, h⟩
@@ -967,7 +967,7 @@ def lB : List (Nat × Obj) := [(0x400, Ks), (0x40, box (-1))]
 def gB (rd : ByteReader) : GState := ⟨⟨.ofList lB, [], blocks⟩, rd, held₁, [], [], [], [], [], [], []⟩
 
 /-- The one-step trace. -/
-def trOne (rd : ByteReader) : List RunStep := [⟨true, single 0x400, fun _ => 0, { g := g₂ rd, mine := mine₁ }⟩]
+def trOne (rd : ByteReader) : List RunStep := [⟨true, single 0x400, fun _ => 0, { g := g₂ rd, mine := mine₁, callWin := none }⟩]
 
 theorem writesB : WritesExactly (LeanHeap.ofList lB) V₂.heap [0x400] := by
   refine ⟨List.nodup_cons.mpr ⟨by simp, List.nodup_nil⟩, fun x => ?_⟩
@@ -998,7 +998,7 @@ theorem stepB (rd : ByteReader) :
 
 theorem one_box {rd : ByteReader} {g : GState} {W : List Nat} (hW₀ : WritesExactly g.V.heap V₂.heap W)
     (hp₀ : W.Perm [0x400]) {c p : Nat → Nat} {d : Nat → Int}
-    (h : ARun own env (trOne rd) c p d { g := g, mine := mine₀ } { g := g₂ rd, mine := mine₁ }) :
+    (h : ARun own env (trOne rd) c p d { g := g, mine := mine₀, callWin := none } { g := g₂ rd, mine := mine₁, callWin := none }) :
     d 0x40 = ((ownedEdgesFrom V₂.heap [] [0x400] 0x40 : Nat) : Int) -
       ownedEdgesFrom g.V.heap g.L [0x400] 0x40 := by
   cases h with
@@ -1016,14 +1016,14 @@ theorem one_box {rd : ByteReader} {g : GState} {W : List Nat} (hW₀ : WritesExa
 /-- **Same trace, different initial states, different changes.** -/
 theorem initial_matters {rd : ByteReader} (hV : V₀.WF A rd) :
     ∃ d₁ d₂, ARun (fun _ _ _ _ => True) Env (trOne rd) (fun q => single 0x400 q + (fun _ => 0) q)
-        (fun q => (fun _ => 0) q + (fun _ => 0) q) d₁ { g := g₁ rd, mine := mine₀ } { g := g₂ rd, mine := mine₁ } ∧
+        (fun q => (fun _ => 0) q + (fun _ => 0) q) d₁ { g := g₁ rd, mine := mine₀, callWin := none } { g := g₂ rd, mine := mine₁, callWin := none } ∧
       ARun (fun _ _ _ _ => True) Env (trOne rd) (fun q => single 0x400 q + (fun _ => 0) q)
-        (fun q => (fun _ => 0) q + (fun _ => 0) q) d₂ { g := gB rd, mine := mine₀ } { g := g₂ rd, mine := mine₁ } ∧
+        (fun q => (fun _ => 0) q + (fun _ => 0) q) d₂ { g := gB rd, mine := mine₀, callWin := none } { g := g₂ rd, mine := mine₁, callWin := none } ∧
       d₁ 0x40 = -1 ∧ d₂ 0x40 = 0 := by
   obtain ⟨d₁, h₁⟩ := (step₂ hV).1.accounting
-  have r₁ : ARun (fun _ _ _ _ => True) Env (trOne rd) _ _ _ { g := g₁ rd, mine := mine₀ } { g := g₂ rd, mine := mine₁ } :=
+  have r₁ : ARun (fun _ _ _ _ => True) Env (trOne rd) _ _ _ { g := g₁ rd, mine := mine₀, callWin := none } { g := g₂ rd, mine := mine₁, callWin := none } :=
     .own trivial (.inl h₁) (.done _)
-  have r₂ : ARun (fun _ _ _ _ => True) Env (trOne rd) _ _ _ { g := gB rd, mine := mine₀ } { g := g₂ rd, mine := mine₁ } :=
+  have r₂ : ARun (fun _ _ _ _ => True) Env (trOne rd) _ _ _ { g := gB rd, mine := mine₀, callWin := none } { g := g₂ rd, mine := mine₁, callWin := none } :=
     .own trivial (.inl (stepB rd)) (.done _)
   refine ⟨_, _, r₁, r₂, ?_, ?_⟩
   · rw [one_box writes₂ (List.Perm.refl _) r₁]; dsimp only [g₁]; decide

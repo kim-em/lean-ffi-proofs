@@ -97,10 +97,11 @@ open LeanObjectModelTests.RelySteps
 /-- The call holds `P` (the other thread's reference in `RelySteps`'
 tests), the caller the box. -/
 def sD (rd : ByteReader) : RunState := ⟨⟨V₀, rd, held₀, [], [], [], [], [], [], []⟩, single 0x400,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, none⟩
 
 /-- The discipline, protecting nothing. -/
 theorem disciplineD (rd : ByteReader) : Discipline (fun _ => False) caller (sD rd) where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := (discipline₀ rd).inv
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     simp only [sD, caller, held₀, heldOf, List.lookup, single]
@@ -149,7 +150,7 @@ example {rd : ByteReader} (hV : V₀.WF A rd) :
     ∃ L', ∀ s₃, GRun (OwnStep A [] (fun _ => False) caller) (OtherStep A [] (fun _ => False) caller)
       (fun _ => 0) (fun _ => 0)
       ⟨⟨V₁, setRcBytes rd (-2), fun q => held₀ q + 0 - single 0x400 q, L', [], [], [], [], [], []⟩,
-        fun q => single 0x400 q + 0 - single 0x400 q, fun _ => False, fun _ => False⟩ s₃ →
+        fun q => single 0x400 q + 0 - single 0x400 q, fun _ => False, fun _ => False, none⟩ s₃ →
       Discipline (fun _ => False) caller s₃ ∧ (∀ q, s₃.mine q + caller q ≤ s₃.g.held q) ∧
         (∀ q, s₃.mine q + single 0x400 q = single 0x400 q) ∧
         Rely (fun _ => False) caller V₀.heap s₃.g.V.heap :=
@@ -177,9 +178,10 @@ section CopyCall
 
 open LeanObjectModelTests.RelyAccounting.Copy
 
-def sC : RunState := ⟨g, own, fun _ => False, fun _ => False⟩
+def sC : RunState := ⟨g, own, fun _ => False, fun _ => False, none⟩
 
 theorem disciplineC : Discipline (fun _ => False) (fun _ => 0) sC where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := inv
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => own_le q
   committed := RunState.committed_of_nil rfl fun q => own_le q
@@ -217,7 +219,7 @@ theorem own_single (q : Nat) : single 0x500 q ≤ own q := by
 example : ∃ L', ∀ s₃, GRun (OwnStep A [] (fun _ => False) (fun _ => 0))
       (OtherStep A [] (fun _ => False) (fun _ => 0)) (fun _ => 0) (fun _ => 0)
       ⟨⟨V', rd', fun q => g.held q + single 0xa00 q - single 0x500 q, L', g.D, [], [], [], [], []⟩,
-        fun q => own q + single 0xa00 q - single 0x500 q, fun _ => False, fun _ => False⟩ s₃ →
+        fun q => own q + single 0xa00 q - single 0x500 q, fun _ => False, fun _ => False, none⟩ s₃ →
       Discipline (fun _ => False) (fun _ => 0) s₃ ∧ s₃.g.Inv ∧
         (∀ q, s₃.mine q + 0 ≤ s₃.g.held q) ∧
         (∀ q, s₃.mine q + single 0x500 q = own q + single 0xa00 q) ∧
@@ -242,7 +244,8 @@ section Retain
 open LeanObjectModelTests.RelySteps LeanObjectModelTests.RelyAccounting
 
 /-- Before the increment: `P` and the box at `-2`; the call holds `P`. -/
-def sR (rd : ByteReader) : RunState := ⟨(sPre rd).g, single 0x400, fun _ => False, fun _ => False⟩
+def sR (rd : ByteReader) : RunState := ⟨(sPre rd).g, single 0x400,
+    fun _ => False, fun _ => False, none⟩
 
 /-- `lean_inc_ref` of the box. -/
 theorem incPrim {rd : ByteReader} (hV : V₀.WF A rd) :
@@ -273,7 +276,7 @@ example {rd : ByteReader} (hV : V₀.WF A rd) :
       (fun q => if q = 0x40 then 1 else 0) (sR rd)
       ⟨⟨V₀, rd, fun q => (sR rd).g.held q + (if q = 0x40 then 1 else 0) - 0, L', (sR rd).g.D, [], [], [], [], []⟩,
         fun q => single 0x400 q + (if q = 0x40 then 1 else 0) - 0,
-            fun _ => False, fun _ => False⟩ :=
+            fun _ => False, fun _ => False, none⟩ :=
   (incPrim hV).ownStep (Q := fun _ => False) (hf := fun _ => 0) (idle := GState.callIdle_nil rfl)
     (show GlobalInv VPre (heldOf [(0x400, 1), (0x40, 1)]) [] [] from
       ⟨globalCount_of_check (l := lPre) (by decide), fun _ h => by cases h⟩)
@@ -291,7 +294,7 @@ open LeanObjectModelTests.RelyAccounting.Stale
 
 /-- The run state: the call holds `C`, whose edge to the leaf is
 `stale`, the leaf's ownership another thread's. -/
-def sS (rd : ByteReader) : RunState := ⟨s rd, own, fun _ => False, fun _ => False⟩
+def sS (rd : ByteReader) : RunState := ⟨s rd, own, fun _ => False, fun _ => False, none⟩
 
 /-- The same state as a call state: the call's references are `C`'s. -/
 def cs (rd : ByteReader) : CallState := ⟨V, rd, own, [], []⟩
@@ -411,7 +414,7 @@ def callLeaf : Nat → Nat := heldOf [(0x800, 1)]
 
 /-- The run state: another thread holds `C` (the one reference to it,
 `own`), the call the leaf. -/
-def sX (rd : ByteReader) : RunState := ⟨s rd, callLeaf, fun _ => False, fun _ => False⟩
+def sX (rd : ByteReader) : RunState := ⟨s rd, callLeaf, fun _ => False, fun _ => False, none⟩
 
 theorem callLeaf_own (q : Nat) : callLeaf q + 0 + own q ≤ heldOf hl q := by
   simp only [callLeaf, own, heldOf, hl, List.lookup]
@@ -440,6 +443,7 @@ in the discipline. Read as a reset cell (`C`'s field dropped by
 caller's reference is counted outside `hf` (`hf C = 0`): it is not one
 the call may read through. -/
 theorem disciplineX (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) (sX rd) where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := inv
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => Nat.le_trans (Nat.le_add_right _ _) (callLeaf_own q)
   committed := RunState.committed_of_nil rfl fun q => Nat.le_trans (Nat.le_add_right _ _) (callLeaf_own q)
@@ -544,12 +548,12 @@ example {rd : ByteReader} (hV : V.WF A rd) :
   have hstep : OtherStep A [] (fun _ => False) (fun _ => 0) (single 0x600)
       (fun q => C.2.refs.count q - L.count (.stale 0x600 q)) (sX rd)
       ⟨⟨V.freeObj 0x600, rd, fun q => (s rd).held q + (C.2.refs.count q - L.count (.stale 0x600 q)) -
-        single 0x600 q, L', (s rd).D, [], [], [], [], []⟩, callLeaf, fun _ => False, fun _ => False⟩ := by
+        single 0x600 q, L', (s rd).D, [], [], [], [], []⟩, callLeaf, fun _ => False, fun _ => False, none⟩ := by
     refine ⟨.prim hE, fun q => ?_, RunState.notPending_of_nil rfl rfl fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
       fun x o _ _ hx => ?_, hE.gain, rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h),
       hE.staleRule,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl, GState.PendKept.of_nil rfl⟩
+    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl, GState.PendKept.of_nil rfl, fun _ _ => rfl⟩
     · have := callLeaf_own q
       show single 0x600 q + callLeaf q + 0 ≤ heldOf hl q
       by_cases e : q = 0x600
@@ -615,7 +619,7 @@ def V : AllocView := ⟨.ofList l, [], [(0x200, 16), (0x300, 8)]⟩
 def callV : Nat → Nat := heldOf [(0x300, 1)]
 
 def sr (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf hl, L, [], [], [], [], [], []⟩, callV,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, none⟩
 
 theorem inv : GlobalInv V (heldOf hl) L [] :=
   ⟨globalCount_of_check (by decide), fun _ h => by cases h⟩
@@ -635,6 +639,7 @@ example (own : Nat → Nat) : ¬ GlobalExclusive V.heap (heldOf hl) own L 0x200 
 
 /-- **Mid `lean_st_ref_put`, in the discipline.** -/
 theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) (sr rd) where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := inv
   markHeld_le := RunState.markHeld_le_of_nil rfl callV_le
   committed := RunState.committed_of_nil rfl callV_le
@@ -740,7 +745,7 @@ theorem inv : GlobalInv V (heldOf hl) L [] :=
 def callV : Nat → Nat := heldOf [(0x300, 1)]
 
 def src (rc : Int) (rd : ByteReader) : RunState := ⟨⟨Vc rc, rd, heldOf hl, L, [], [], [], [], [], []⟩, callV,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, none⟩
 
 def sr (rd : ByteReader) : RunState := src 1 rd
 
@@ -778,6 +783,7 @@ there. -/
 theorem discipline_at {rc : Int} (hu : isUnshared rc = true) (rd : ByteReader)
     (hinv : GlobalInv (Vc rc) (heldOf hl) L []) :
     Discipline (fun _ => False) (fun _ => 0) (src rc rd) where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := hinv
   markHeld_le := RunState.markHeld_le_of_nil rfl callV_le
   committed := RunState.committed_of_nil rfl callV_le
@@ -892,7 +898,7 @@ the state is outside the discipline: `r` is visible through `S`'s owning
 edge. -/
 theorem not_discipline_parent (rd : ByteReader) :
     ¬ Discipline (fun _ => False) (fun _ => 0) ⟨⟨V, rd, heldOf hl, L, [], [], [], [], [], []⟩, heldOf hl,
-        fun _ => False, fun _ => False⟩ := fun hd => by
+        fun _ => False, fun _ => False, none⟩ := fun hd => by
   rcases hd.staleSource 0x200 0x300 (show 0 < List.count _ L by decide) with hD | hn
   · simp at hD
   · exact hn (.edge (.root (.inl (show 0 < heldOf hl 0x100 + 0 by decide))) (o := S) rfl
@@ -964,7 +970,7 @@ def V : AllocView := ⟨.ofList l, [], [(0x400, 16), (0x100, 16), (0x200, 16)]�
 
 def sa (rd : ByteReader) : RunState :=
   ⟨⟨V, rd, heldOf [], L, [0x400], [⟨none, [0x400], none⟩], [], [], [], []⟩, fun _ => 0,
-      fun _ => False, fun _ => False⟩
+      fun _ => False, fun _ => False, none⟩
 
 /-- `r` is reached from `w` through owning edges. -/
 example (rd : ByteReader) :
@@ -977,6 +983,7 @@ example (rd : ByteReader) :
 
 /-- **An owning ancestor on the deletion list, in the discipline.** -/
 theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) (sa rd) where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := ⟨globalCount_of_check (l := l) (hl := []) (L := L) (D := [0x400]) (by decide), fun a h => by
     obtain rfl : a = 0x400 := List.mem_singleton.mp h
     exact ⟨16, List.mem_cons_self⟩⟩
@@ -1067,10 +1074,11 @@ theorem inv : GlobalInv V (heldOf hl) L [] :=
   ⟨globalCount_of_check (by decide), fun _ h => by cases h⟩
 
 def sn (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf hl, L, [], [], [], [], [], []⟩, fun _ => 0,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, none⟩
 
 /-- `S`, `r` and `v` are not visible: the call holds none, none is shared. -/
 theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) (sn rd) where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := inv
   markHeld_le := RunState.markHeld_le_of_nil rfl fun _ => Nat.zero_le _
   committed := RunState.committed_of_nil rfl fun _ => Nat.zero_le _
@@ -1275,12 +1283,12 @@ example {rd : ByteReader} (hV : V.WF A rd) :
   have hmv := (drop rd).rcMove
   have hstep : OtherStep A [] (fun _ => False) (fun _ => 0) (single 0x300) (fun _ => 0) (sn rd)
       ⟨⟨V', rd' rd, fun q => heldOf hl q + 0 - single 0x300 q, L', [], [], [], [], [], []⟩, fun _ => 0,
-          fun _ => False, fun _ => False⟩ := by
+          fun _ => False, fun _ => False, none⟩ := by
     refine ⟨.prim hE, fun q => ?_, RunState.notPending_of_nil rfl rfl fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
       fun _ _ _ _ _ => rfl, hE.gain, rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h),
       hE.staleRule,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl, GState.PendKept.of_nil rfl⟩
+    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl, GState.PendKept.of_nil rfl, fun _ _ => rfl⟩
     · have := own_le q
       show single 0x300 q + 0 + 0 ≤ heldOf hl q
       by_cases e : q = 0x300
@@ -1329,15 +1337,17 @@ open LeanObjectModelTests.RelySteps.SlotRelease (Z Y Y₂ l hl hf Q V₀ held₁
 def L₁ : List InFlight := [.stale 0x100 0x80]
 
 def r₀ (rd : ByteReader) : RunState :=
-  ⟨⟨V₀, rd, heldOf hl, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+  ⟨⟨V₀, rd, heldOf hl, [], [], [], [], [], [], []⟩, fun _ => 0,
+      fun _ => False, fun _ => False, none⟩
 
 def r₁ (rd : ByteReader) : RunState :=
-  ⟨⟨V₀, rd, held₁, L₁, [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+  ⟨⟨V₀, rd, held₁, L₁, [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem V₀_eq : V₀ = { V₀ with heap := V₀.heap.set 0x100 Y } := by
   rw [← LeanObjectModelTests.RelySteps.SlotRelease.V₀_set]
 
 theorem discipline₀ (rd : ByteReader) : Discipline Q hf (r₀ rd) where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := ⟨globalCount_of_check (l := l) (hl := hl) (L := []) (D := []) (by (try dsimp only [r₀, r₁]); decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by show 0 + hf q ≤ heldOf hl q; have := hf_le q; omega
   committed := RunState.committed_of_nil rfl fun q => by show 0 + hf q ≤ heldOf hl q; have := hf_le q; omega
@@ -1376,7 +1386,7 @@ theorem giveUp (rd : ByteReader) :
     fun x o _ _ hx => absurd hx (GState.not_changed rfl rfl x), fun x o o' y ho ho' hlt _ _ => ?_,
     rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h), fun y z _ _ hne => ?_,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl, GState.PendKept.of_nil rfl⟩
+    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl, GState.PendKept.of_nil rfl, fun _ _ => rfl⟩
   · show 0 + 0 + hf q ≤ heldOf hl q; have := hf_le q; omega
   · show 0 + 0 + hf q ≤ heldOf hl q; have := hf_le q; omega
   · rcases hx with hx | hx
@@ -1402,7 +1412,8 @@ def V₄ : AllocView := { V₀ with heap := H₄, blocks := V₀.blocks.filter f
 def held₄ : Nat → Nat := fun q => held₁ q + (fun _ => 0) q - single 0x80 q
 
 def r₄ (rd : ByteReader) : RunState :=
-  ⟨⟨V₄, rd, held₄, L₁ ++ [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+  ⟨⟨V₄, rd, held₄, L₁ ++ [], [], [], [], [], [], []⟩, fun _ => 0,
+      fun _ => False, fun _ => False, none⟩
 
 theorem held₄_eq : held₄ = heldOf hl := funext fun q => by
   simp only [held₄, held₁]
@@ -1549,7 +1560,7 @@ theorem dropStep {rd : ByteReader} (hV : V₀.WF A rd) :
     fun x o _ _ hx => ?_, hE.gain, rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h),
     hE.staleRule,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl, GState.PendKept.of_nil rfl⟩
+    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl, GState.PendKept.of_nil rfl, fun _ _ => rfl⟩
   · show single 0x80 q + 0 + hf q ≤ held₁ q
     have := hf_le q; simp only [held₁]
     by_cases e : q = 0x80
@@ -1592,7 +1603,8 @@ def V₅ : AllocView := { V₄ with heap := V₄.heap.set 0x100 Y₂ }
 def held₅ : Nat → Nat := fun q => held₄ q + (fun _ => 0) q - (fun _ => 0) q
 
 def r₅ (rd : ByteReader) : RunState :=
-  ⟨⟨V₅, rd₅ rd, held₅, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+  ⟨⟨V₅, rd₅ rd, held₅, [], [], [], [], [], [], []⟩, fun _ => 0,
+      fun _ => False, fun _ => False, none⟩
 
 theorem writes (rd : ByteReader) : WritesOnly rd (rd₅ rd) 0x100 Y.extent := fun x hx => by
   have : Y.extent = 16 := by decide
@@ -1635,7 +1647,7 @@ theorem store (rd : ByteReader) : OtherStep A [] Q hf (fun _ => 0) (fun _ => 0) 
     fun x o _ _ hx => ?_, fun x o o' y ho ho' hlt _ _ => ?_,
     rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h), fun y z _ _ hne => ?_,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl, GState.PendKept.of_nil rfl⟩
+    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl, GState.PendKept.of_nil rfl, fun _ _ => rfl⟩
   · show 0 + 0 + hf q ≤ held₄ q
     rw [held₄_eq]; have := hf_le q; omega
   · show 0 + 0 + hf q ≤ held₄ q
@@ -1729,11 +1741,11 @@ def rd₂ : ByteReader := fun x => if 0x218 ≤ x ∧ x < 0x220 then readerOf [(
 def held₁ : Nat → Nat := fun q => heldOf hl q + (fun _ => 0) q - (fun _ => 0) q
 
 def s₀ : RunState := ⟨⟨V₀, rd₀, heldOf hl, [], [], [], [], [], [], []⟩, heldOf hl, fun _ => False,
-  fun _ => False⟩
+  fun _ => False, none⟩
 
 def sBad : RunState :=
   ⟨⟨{ V₀ with heap := V₀.heap.set 0x200 (X.1, .array 2 ([1].set 0 1)) }, rdBad, held₁, [], [], [],
-    [], [], [], []⟩, heldOf hl, fun _ => False, fun _ => False⟩
+    [], [], [], []⟩, heldOf hl, fun _ => False, fun _ => False, none⟩
 
 def g₂ : GState := ⟨{ V₀ with heap := V₀.heap.set 0x200 X₂ }, rd₂, held₁, [], [], [], [], [], [], []⟩
 
@@ -1744,6 +1756,7 @@ theorem not_retained {g : GState} {x : Nat} (h : Retained hf g x) : False := by
   | edge _ _ _ _ ih => exact ih
 
 theorem discipline₀ : Discipline Q hf s₀ where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := ⟨globalCount_of_check (l := l) (hl := hl) (L := []) (D := []) (by decide),
     fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by show heldOf hl q + 0 ≤ heldOf hl q; omega
@@ -1842,7 +1855,7 @@ theorem store : EnvStep A [] Q hf (fun _ => 0) (fun _ => 0) s₀.g g₂ := by
 /-- As another thread's step, the element store is ruled out: the call
 holds the array. -/
 example (h : OtherStep A [] Q hf (fun _ => 0) (fun _ => 0) s₀ ⟨g₂, heldOf hl, fun _ => False,
-    fun _ => False⟩) : False :=
+    fun _ => False, none⟩) : False :=
   absurd (h.notHeld 0x200 X rfl (by decide) (.inl (by decide))) (by decide)
 
 /-- The rewrite of `0x220` with the heap kept, as an assumed step. -/
@@ -1899,7 +1912,7 @@ theorem bad_update : EnvStep A [] Q hf (fun _ => 0) (fun _ => 0) s₀.g sBad.g :
 
 /-- As another thread's steps from `s₀`, the assumed rewrite and the
 update are ruled out (`bad_not_other`). -/
-example {c p : Nat → Nat} (h : OtherStep A [] Q hf c p s₀ ⟨gBad, heldOf hl, fun _ => False, fun _ => False⟩) :
+example {c p : Nat → Nat} (h : OtherStep A [] Q hf c p s₀ ⟨gBad, heldOf hl, fun _ => False, fun _ => False, none⟩) :
     False := bad_not_other (by decide) h
 
 example {c p : Nat → Nat} (h : OtherStep A [] Q hf c p s₀ sBad) : False := bad_not_other (by decide) h
@@ -1916,7 +1929,7 @@ theorem bad_changed_eq {x : Nat} (hx : s₀.g.Changed gBad x) : x = 0x200 :=
 
 /-- The state before the rewrite, the call holding nothing: the array
 is another thread's alone. -/
-def t₀ : RunState := ⟨s₀.g, fun _ => 0, fun _ => False, fun _ => False⟩
+def t₀ : RunState := ⟨s₀.g, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 /-- **The same rewrite is another thread's step when the call does not
 hold the array**: the byte rule asks only that the call and the caller
@@ -1924,13 +1937,13 @@ hold no reference to a changed unshared object, and that the changed
 object be `OtherAccessible`, reached through the other threads'
 references taken together (the assumed step names no single writer). -/
 theorem bad_other_free : OtherStep A [] Q hf (fun _ => 0) (fun _ => 0) t₀
-    ⟨gBad, fun _ => 0, fun _ => False, fun _ => False⟩ := by
+    ⟨gBad, fun _ => 0, fun _ => False, fun _ => False, none⟩ := by
   refine ⟨bad_assumed, fun q => ?_, RunState.notPending_of_nil rfl rfl fun q => ?_, rfl, fun x hx => ?_,
     fun x o' y hx hy => ?_, fun _ _ _ _ _ => rfl, fun x o o' y ho ho' hlt _ _ => ?_,
     rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h),
     OtherStep.staleRule_of fun _ _ _ _ => rfl,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl, GState.PendKept.of_nil rfl⟩
+    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl, GState.PendKept.of_nil rfl, fun _ _ => rfl⟩
   · show 0 + 0 + 0 + 0 ≤ heldOf hl q; omega
   · show 0 + 0 + 0 + 0 ≤ heldOf hl q; omega
   · rcases hx with hx | hx
@@ -1957,7 +1970,7 @@ theorem stutter : OtherStep A [] Q hf (fun _ => 0) (fun _ => 0) s₀ s₀ := by
     rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h),
     OtherStep.staleRule_of fun _ _ _ _ => rfl,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl, GState.PendKept.of_nil rfl⟩
+    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl, GState.PendKept.of_nil rfl, fun _ _ => rfl⟩
   · show 0 + heldOf hl q + 0 + 0 ≤ heldOf hl q; omega
   · show 0 + heldOf hl q + 0 + 0 ≤ heldOf hl q; omega
   · rcases hx with hx | hx
@@ -1993,7 +2006,7 @@ def V₀ : AllocView := ⟨.ofList l, [], [(0x100, 16), (0x200, 40)]⟩
 
 /-- The call holds `C`, no thread the array. -/
 def u₀ : RunState := ⟨⟨V₀, rd₀, heldOf hl, [], [], [], [], [], [], []⟩, heldOf hl, fun _ => False,
-  fun _ => False⟩
+  fun _ => False, none⟩
 
 theorem reach_false {H : LeanHeap} {L : List InFlight} {P roots : Nat → Prop}
     (h0 : ∀ r, ¬ roots r) {x : Nat} (h : OwnedReach H L P roots x) : False := by
@@ -2037,7 +2050,7 @@ theorem reach_not_other {c p : Nat → Nat} {s' : RunState} (hs : s'.g.rd 0x220 
 /-- The `SlotBytes` assumed rewrite, from `u₀`'s state, is ruled out. -/
 example {c p : Nat → Nat}
     (h : OtherStep A [] Q hf c p u₀ ⟨{ u₀.g with rd := SlotBytes.rdBad }, heldOf hl, fun _ => False,
-      fun _ => False⟩) : False :=
+      fun _ => False, none⟩) : False :=
   reach_not_other (by decide) h
 
 end SlotBytesReach
@@ -2066,7 +2079,7 @@ open SlotBytes (X rd₀ V₀ hl hf Q)
 def mk : Marking := { root := 0x200, res := [0x200], todo := [], cap := 0, reqs := [], done := [] }
 
 def w₀ : RunState := ⟨⟨V₀, rd₀, heldOf hl, [], [], [], [], [], [mk], []⟩, fun _ => 0,
-  fun _ => False, fun _ => False⟩
+  fun _ => False, fun _ => False, none⟩
 
 theorem reserved : w₀.g.Reserved 0x200 := ⟨mk, List.mem_singleton_self _, List.mem_singleton_self _⟩
 
@@ -2089,7 +2102,7 @@ theorem reserved_not_other {c p : Nat → Nat} {s' : RunState} (hs : s'.g.rd 0x2
 /-- The `SlotBytes` assumed rewrite, from `w₀`'s state, is ruled out. -/
 example {c p : Nat → Nat}
     (h : OtherStep A [] Q hf c p w₀ ⟨{ w₀.g with rd := SlotBytes.rdBad }, fun _ => 0, fun _ => False,
-      fun _ => False⟩) : False :=
+      fun _ => False, none⟩) : False :=
   reserved_not_other (by decide) h
 
 end SlotBytesReserved
@@ -2129,7 +2142,7 @@ def op : PendingOp := .acquire 0x200 1 (.parked 0x200)
 /-- The array's references: the paused thread's, parked, and its result,
 pending. -/
 def v₀ : RunState := ⟨⟨⟨.ofList l, [], [(0x200, 40)]⟩, rd, heldOf [(0x200, 2)], [.incPending 0x200],
-  [], [], [], [], [], [op]⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+  [], [], [], [], [], [op]⟩, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem inv : v₀.g.Inv :=
   ⟨globalCount_of_check (l := l) (hl := [(0x200, 2)]) (L := [.incPending 0x200]) (by decide),
@@ -2278,7 +2291,7 @@ theorem inv' : GlobalInv V' (heldOf hl) L [] :=
   ⟨globalCount_of_check (by decide), fun _ h => by cases h⟩
 
 def s' (rd : ByteReader) : RunState := ⟨⟨V', rd, heldOf hl, L, [], [], [], [], [], []⟩, callV,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, none⟩
 
 theorem heap_eq {x : Nat} (h4 : x ≠ 0x400) (h5 : x ≠ 0x500) :
     V'.heap x = RefInStruct.V.heap x := by
@@ -2399,7 +2412,7 @@ example : ∃ rd, (RefInStruct.sr rd).g.V.Laid A rd ∧ V'.Laid A rd ∧
       fun x o ho _ hne => ?_, fun x o o' y ho ho' hlt _ _ => ?_, rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h),
       OtherStep.staleRule_of fun _ _ _ _ => rfl,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
-    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl, GState.PendKept.of_nil rfl⟩
+    fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl, GState.PendKept.of_nil rfl, fun _ _ => rfl⟩
     · have := callV_le q; show 0 + callV q + 0 ≤ heldOf hl q; omega
     · have := callV_le q; show 0 + callV q + 0 ≤ heldOf hl q; omega
     · rcases hx with hx | hx
@@ -2451,11 +2464,12 @@ def l : List (Nat × Obj) := [(0x100, P₁)]
 def sd : RunState :=
   ⟨⟨⟨.ofList l, [], [(0x100, 16)]⟩, fun _ => none, heldOf [], [.stale 0x100 0x300], [0x100],
     [⟨some (0x100, 1), [], none⟩], [], [], [], []⟩,
-    fun _ => 0, fun _ => False, fun _ => False⟩
+    fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 /-- **A `stale` source being deleted, its header zeroed**: in the
 discipline. -/
 theorem discipline : Discipline (fun _ => False) (fun _ => 0) sd where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := ⟨globalCount_of_check (l := l) (hl := []) (D := [0x100]) (by decide), fun a h => by
     obtain rfl : a = 0x100 := List.mem_singleton.mp h
     exact ⟨16, List.mem_singleton_self _⟩⟩
@@ -2548,9 +2562,10 @@ def hl : List (Nat × Nat) := [(0x300, 1)]
 
 def sd : RunState :=
   ⟨⟨⟨.ofList l, [], [(0x100, 16), (0x300, 8)]⟩, fun _ => none, heldOf hl, [.stale 0x100 0x300],
-    [0x100], [⟨some (0x100, 1), [], none⟩], [], [], [], []⟩, heldOf hl, fun _ => False, fun _ => False⟩
+    [0x100], [⟨some (0x100, 1), [], none⟩], [], [], [], []⟩, heldOf hl, fun _ => False, fun _ => False, none⟩
 
 theorem discipline : Discipline (fun _ => False) (fun _ => 0) sd where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := ⟨globalCount_of_check (l := l) (hl := hl) (D := [0x100]) (by decide), fun a h => by
     obtain rfl : a = 0x100 := List.mem_singleton.mp h
     exact ⟨16, List.mem_cons_self⟩⟩
@@ -2629,7 +2644,7 @@ open LeanObjectModelTests.RelyAccounting.Stale (leaf)
 def Vg : AllocView := ⟨.ofList [(0x800, leaf)], [], [(0x800, 8)]⟩
 
 def sg (rd : ByteReader) : RunState := ⟨⟨Vg, rd, heldOf [(0x800, 1)], [], [], [], [], [], [], []⟩, fun _ => 0,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, none⟩
 
 def csg (rd : ByteReader) : CallState := ⟨Vg, rd, fun _ => 0, [], []⟩
 

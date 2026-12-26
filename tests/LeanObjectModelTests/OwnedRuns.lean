@@ -73,7 +73,7 @@ def nQ : Nat → Prop := fun q => q = 0x80
 /-- The caller holds the box. -/
 def nhf : Nat → Nat := heldOf [(0x80, 1)]
 
-def ns : RunState := ⟨⟨nV, nrd, nheld, [], [], [], [], [], [], []⟩, mmine, fun _ => False, fun _ => False⟩
+def ns : RunState := ⟨⟨nV, nrd, nheld, [], [], [], [], [], [], []⟩, mmine, fun _ => False, fun _ => False, none⟩
 
 theorem nwf : nV.WF A nrd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -105,6 +105,7 @@ theorem heldOf2 (q : Nat) : q ≠ 0x40 → q ≠ 0x80 → nheld q = 0 ∧ mmine 
 theorem retained_80 : StableReach nhf ns.g 0x80 := OwnedReach.root (by decide)
 
 theorem ndisc : Discipline nQ nhf ns where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv nV nheld [] [] from
     ⟨globalCount_of_check (l := nl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
@@ -359,7 +360,7 @@ def eQ : Nat → Prop := fun q => q = 0x80 ∨ q = 0xC0
 
 def ehf : Nat → Nat := heldOf [(0x80, 1)]
 
-def es : RunState := ⟨⟨eV, erd, eheld, [], [], [], [], [], [], []⟩, emine, fun _ => False, fun _ => False⟩
+def es : RunState := ⟨⟨eV, erd, eheld, [], [], [], [], [], [], []⟩, emine, fun _ => False, fun _ => False, none⟩
 
 theorem ewf : eV.WF A erd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -388,6 +389,7 @@ theorem e_retained : ∀ a, eQ a → StableReach ehf es.g a := by
   · exact .edge h80 (LeanHeap.stable_eq_some (o := par) rfl) (by decide) trivial
 
 theorem edisc : Discipline eQ ehf es where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv eV eheld [] [] from
     ⟨globalCount_of_check (l := el) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by

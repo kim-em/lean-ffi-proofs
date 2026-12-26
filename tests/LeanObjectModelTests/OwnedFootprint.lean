@@ -360,7 +360,7 @@ thread's to the box, and the one the `stale` slot's reference went to. -/
 def dHeld : Nat → Nat := heldOf [(0x80, 1), (0x40, 1), (0xC0, 1)]
 
 abbrev ds₀ : RunState := ⟨{ V := ⟨D₀, [], []⟩, rd := fun _ => none, held := dHeld, L := dL, D := [] }, fun _ => 0,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, none⟩
 
 /-- **The model's boundary: a parent with a `stale` edge, over run
 states.** The dirty parent's state is one of the global invariant on all

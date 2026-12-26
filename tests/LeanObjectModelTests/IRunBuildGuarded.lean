@@ -912,7 +912,7 @@ theorem noWindowP {Pw : Nat → Prop} {σ : RunState} (hA : σ.At sP) (hd : Disc
         · rw [show (refO (-1) 0).2.refs = [] by decide] at hlt; simp at hlt
         · rw [show (cO (-1)).2.refs = [] by decide] at hlt; simp at hlt
       have noChain : ∀ chain, ¬ σ.g.ChainTo chain 0x40 := fun _ ⟨_, _, _, src, _, he⟩ => noEdge src he
-      rcases hl with hl | ⟨-, o, ho, h0⟩
+      rcases hl with hl | ⟨-, o, ho, h0⟩ | ⟨chain, rfl, -⟩
       · cases l with
         | parked q =>
           have hq : q = 0x40 := hl
@@ -925,7 +925,10 @@ theorem noWindowP {Pw : Nat → Prop} {σ : RunState} (hA : σ.At sP) (hd : Disc
             (.mk (n := 1) [] hx (by decide) List.nodup_nil (fun _ h => nomatch h) (by simp [edgesFrom]))
         | slot chain => exact noChain chain hl
         | persistent chain => exact noChain chain hl.1
+        | call chain => exact hl.elim
       · rw [hx] at ho; cases ho; exact absurd h0 (by decide)
+      · have := hd.noCallLoan _ hop
+        simp [PendingOp.callLent] at this
     · rfl
   | _ => rfl
 

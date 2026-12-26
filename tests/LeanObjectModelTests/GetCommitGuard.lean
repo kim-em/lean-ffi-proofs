@@ -74,7 +74,7 @@ def c₃ (R : Int) : GState :=
 theorem open_c (R : Int) :
     PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) (c₀ R) (c₁ R) := by
   refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gPHdr) (size := 16) (l := .persistent [])
-    rfl (by decide) (by decide) List.not_mem_nil ⟨.inr ⟨rfl, gx, rfl, rfl⟩, (fun _ h => by cases h),
+    rfl (by decide) (by decide) List.not_mem_nil ⟨.inr (.inl ⟨rfl, gx, rfl, rfl⟩), (fun _ h => by cases h),
       List.not_mem_nil, fun _ h => by cases h⟩
     (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => by simp [c₀, RR]) ?_ (funext held_g₁)
     rfl rfl rfl rfl rfl rfl rfl (fun _ _ => rfl) (fun h => absurd h (not_objAt_x _ _))

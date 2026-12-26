@@ -268,7 +268,7 @@ the call's references listed, the zero's count word `k`. -/
 def cs (l : List (Nat × Obj)) (hl ml : List (Nat × Nat)) (R B : List (Nat × Nat)) (k : Nat) :
     RunState :=
   ⟨⟨⟨heapOf 0 l, R, B⟩, rdOf k 0, heldOf hl, [], [], [], R, [], [], []⟩, heldOf ml, (· ∈ R),
-    fun _ => False⟩
+    fun _ => False, none⟩
 
 def l4 : List (Nat × Obj) := (0x880, Pr) :: l3
 def b3 : List (Nat × Nat) := (0x880, 24) :: b2
@@ -331,7 +331,7 @@ theorem e4 :
           (fun y e => by rw [heap4]; simp [e]) (by rw [heap4]; simp) hx hx'
         exact .inl ⟨objAt_Pr 0, DecTraceKit.zp_ctor⟩)
       (fun x _ hQ _ _ => by subst hQ; rfl)
-      rfl (GState.callIdle_nil rfl) rfl⟩,
+      rfl (GState.callIdle_nil rfl) rfl rfl rfl⟩,
     DecTraceKit.roles_none _ rfl (by decide) (by decide),
     .inl ⟨.adoptPair .basecaseLt, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
       0x880, 0x840, Pr.1, rfl, by decide, rfl, by decide,
@@ -361,6 +361,7 @@ theorem held_le (q : Nat) : P0.mine q + hfP q ≤ P0.g.held q := by
   simp
 
 theorem disc₀ : Discipline Qa hfP P0 where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := ⟨globalCount_of_check (l := [(0x40, aObj 0)]) (hl := [(0x40, 0)]) (L := []) (D := [])
     (by decide +kernel), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl held_le
@@ -398,7 +399,7 @@ theorem disc₀ : Discipline Qa hfP P0 where
   callMark := (GState.callIdle_nil rfl).callMark
   callOne := (GState.callIdle_nil rfl).callOne
 
-theorem disc : DisciplineS Qa (fun _ => False) hfP [] P0 := DisciplineS.iff_nil.mpr disc₀
+theorem disc : DisciplineS Qa (fun _ => False) hfP [] P0 := (DisciplineS.iff_nil rfl).mpr disc₀
 
 /-! ## The segment to the pair's adoption, charged -/
 
@@ -585,7 +586,7 @@ theorem e5 :
         · rcases hx with hx | hx
           · exact absurd (heap45 e) hx
           · rw [single_ne e] at hx; exact absurd hx (Nat.lt_irrefl 0))
-      rfl rfl (GState.callIdle_nil rfl)⟩,
+      rfl rfl (GState.callIdle_nil rfl) rfl rfl⟩,
     roles_live,
     .inl ⟨.zeroInc, rfl, rfl, rfl, rfl, rfl, rfl, rfl, retiredKept_live,
       0x840, Zr 1, rfl, by decide,
@@ -680,7 +681,7 @@ theorem e7 :
         · cases hx'
         · rw [hx] at hx'; cases hx')
       (fun x _ hQ _ _ => by subst hQ; rfl)
-      rfl (GState.callIdle_nil rfl) rfl⟩,
+      rfl (GState.callIdle_nil rfl) rfl rfl rfl⟩,
     roles_live,
     .inl ⟨.retirePair, rfl, rfl, rfl, rfl, rfl, rfl, retire7,
       .basecaseLt, 0x880, 0x840, Pr, rfl, rfl, by decide, rfl, rfl, rfl, rfl, List.mem_cons_self,

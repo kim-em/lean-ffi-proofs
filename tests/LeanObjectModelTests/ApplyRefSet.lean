@@ -248,7 +248,7 @@ def rmineL : List (Nat × Nat) := [(0x80, 1), (0x100, 1), (0x180, 1)]
 
 /-- The call holds `f`, `g` and `v`; another thread `w`, `g` and `f`. -/
 def rs : RunState :=
-  ⟨⟨V₀, rd₀, heldOf rheldL, [], [], [], [], [], [], []⟩, heldOf rmineL, fun _ => False, fun _ => False⟩
+  ⟨⟨V₀, rd₀, heldOf rheldL, [], [], [], [], [], [], []⟩, heldOf rmineL, fun _ => False, fun _ => False, none⟩
 
 theorem rwf : V₀.WF A rd₀ := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -282,6 +282,7 @@ theorem rle (q : Nat) : rs.mine q + thf q ≤ rs.g.held q := by
     rw [rheldOf_keys (by decide) h]; exact Nat.zero_le _
 
 theorem rdisc : Discipline tQ thf rs where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv V₀ (heldOf rheldL) [] [] from
     ⟨globalCount_of_check (l := rl (-2) (-1) (-2) (-2) 0x40) (by decide), fun _ h => by cases h⟩
   threadLocal := RunState.threadLocal_of_allShared (rl (-2) (-1) (-2) (-2) 0x40)

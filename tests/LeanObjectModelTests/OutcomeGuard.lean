@@ -109,7 +109,7 @@ def Q₀ : Nat → Prop := (· = 0x100)
 /-- The protected objects of the forcing: `q` and `T`. -/
 def Q : Nat → Prop := fun a => Q₀ a ∨ a = 0x40
 
-def σ : RunState := ⟨⟨V, rd, held, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+def σ : RunState := ⟨⟨V, rd, held, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem l_some {c : Nat} {o : Obj} (h : LeanHeap.ofList l c = some o) :
     (c = 0x40 ∧ o = T) ∨ (c = 0x80 ∧ o = F) ∨ (c = 0xC0 ∧ o = Y) ∨ (c = 0x100 ∧ o = Qo) := by
@@ -168,6 +168,7 @@ positive count (so retained by nothing), and beyond the other threads'
 and the deletions' reach (`reach_q`: neither `q` nor `Y` is a root of
 `Accessible`, the caller's frame holding all of `Y`'s references). -/
 theorem disc₀ : Discipline Q₀ caller σ where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv V held [] [] from
     ⟨globalCount_of_check (l := l) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by

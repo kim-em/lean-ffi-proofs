@@ -115,7 +115,7 @@ def gend (rd' : ByteReader) : GState := { gk rd' 0 with marks := [] }
 def gfail (rd' : ByteReader) : GState := ⟨Vf1, rd', heldF, L₁, [], [], [], [], [rfail], []⟩
 
 /-- The call's run states: it holds the root's reference. -/
-def crf (g : GState) : RunState := ⟨g, heldF, fun _ => False, fun _ => False⟩
+def crf (g : GState) : RunState := ⟨g, heldF, fun _ => False, fun _ => False, none⟩
 
 /-- The call state at the entry. -/
 def csF (rd : ByteReader) : CallState := ⟨Vf, rd, heldF, [], []⟩
@@ -213,6 +213,7 @@ theorem skipsF (rd' : ByteReader) : ∀ n, ∃ c p,
 /-- The call's entry state is one of the discipline: it holds the root's
 reference, protects nothing, and nothing is marked. -/
 theorem discF (rd : ByteReader) : Discipline Q (fun _ => 0) (crf (g0 rd)) where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv Vf heldF [] [] from
     ⟨globalCount_of_check (l := lf) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => Nat.le_refl _
@@ -429,6 +430,7 @@ theorem failF2 {rd rd' : ByteReader} (hV : Vf2.WF A rd)
 
 /-- The second fixture's entry state is one of the discipline. -/
 theorem discF2 (rd : ByteReader) : Discipline Q (fun _ => 0) (crf (g02 rd)) where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv Vf2 heldF [] [] from
     ⟨globalCount_of_check (l := lf2) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => Nat.le_refl _

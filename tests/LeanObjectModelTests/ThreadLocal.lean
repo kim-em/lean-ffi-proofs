@@ -65,7 +65,7 @@ def l2 : List (Nat × Obj) := [(0x100, leaf 2)]
 /-- The call holds one reference to `0x100`, another thread the other. -/
 def κ2 : RunState :=
   ⟨⟨.ofHeap (.ofList l2), fun _ => none, heldOf [(0x100, 2)], [], [], [], [], [], [], []⟩,
-    fun q => if q = 0x100 then 1 else 0, fun _ => False, fun _ => False⟩
+    fun q => if q = 0x100 then 1 else 0, fun _ => False, fun _ => False, none⟩
 
 /-- The state is one of the global accounting, the call's references
 among the threads', with no deletion, marking, `stale` or attributed
@@ -192,7 +192,7 @@ def OldDiscOf : Prop :=
     (hst : ∀ y x, g.L.count (.stale y x) = 0) (he : ∀ r a, g.L.count (.edgeInc r a) = 0)
     (hp : g.pend = []) (hi : ∀ a, g.L.count (.incPending a) = 0)
     (hlw : g.LedgerWF) (hsc : g.SharedClosed),
-    Discipline (fun _ => False) (fun _ => 0) ⟨g, mine, fun _ => False, fun _ => False⟩
+    Discipline (fun _ => False) (fun _ => 0) ⟨g, mine, fun _ => False, fun _ => False, none⟩
 
 theorem disc_of_needs_htl : ¬ OldDiscOf := fun h =>
   count2_not_threadLocal (h (g := κ2.g) (mine := κ2.mine) count2_inv.1 count2_inv.2.1 rfl rfl rfl
@@ -253,7 +253,7 @@ def gf (rd : ByteReader) : GState := ⟨Vf, rd, hfh, [], [], [], [], [], [rf], [
 
 def gf' (rd : ByteReader) : GState := { gf rd with marks := [] }
 
-def σf (rd : ByteReader) : RunState := ⟨gf rd, fun q => if q = 0x100 then 1 else 0, fun _ => False, fun _ => False⟩
+def σf (rd : ByteReader) : RunState := ⟨gf rd, fun q => if q = 0x100 then 1 else 0, fun _ => False, fun _ => False, none⟩
 
 def σf' (rd : ByteReader) : RunState := { σf rd with g := gf' rd }
 
@@ -309,7 +309,7 @@ another thread's; `0x100`, single-threaded at two, both another
 thread's. -/
 def σl : RunState :=
   ⟨⟨.ofHeap (.ofList ll), fun _ => none, heldOf [(0x100, 2), (0x200, 2)], [], [], [], [], [], [], []⟩,
-    fun q => if q = 0x200 then 1 else 0, fun _ => False, fun _ => False⟩
+    fun q => if q = 0x200 then 1 else 0, fun _ => False, fun _ => False, none⟩
 
 /-- **A shared object is out of scope** (a check of the field's scope, at
 a state of the global accounting; no `Q` or `P` is involved): the call

@@ -64,7 +64,7 @@ def Q₀ : Nat → Prop := fun _ => False
 /-- The protected objects of the forcing: `T`. -/
 def Q : Nat → Prop := fun a => Q₀ a ∨ a = 0x40
 
-def σ : RunState := ⟨⟨V, rd, held, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+def σ : RunState := ⟨⟨V, rd, held, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem wf : V.WF A rd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -87,6 +87,7 @@ theorem caller_le (q : Nat) : caller q ≤ held q := by
 
 /-- The discipline protecting nothing. -/
 theorem disc₀ : Discipline Q₀ caller σ where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv V held [] [] from
     ⟨globalCount_of_check (l := l) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by

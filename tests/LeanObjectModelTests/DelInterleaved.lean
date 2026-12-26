@@ -205,7 +205,7 @@ the worklist's last object, its link null; `W` (at `0x80`)
 multi-threaded at count 1, its one reference `P`'s second field. -/
 def sf (rd : ByteReader) : RunState :=
   ⟨⟨V, setLinkZ rd, heldOf [], L, [0x40, 0x100], [⟨some (0x40, 1), [0x100], none⟩], [], [], [], []⟩,
-    fun _ => 0, fun _ => False, fun _ => False⟩
+    fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem shape (rd : ByteReader) : (sf rd).g.DelShape where
   perm := by simp [sf, DelRun.nodes]
@@ -229,6 +229,7 @@ theorem shape (rd : ByteReader) : (sf rd).g.DelShape where
 
 /-- **The state in the discipline**, at no writer of the call's. -/
 theorem disc₀ (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) (sf rd) where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := ⟨globalCount_of_check (l := l) (hl := []) (L := L) (D := [0x40, 0x100]) (by decide),
     fun a h => by
       change a ∈ [0x40, 0x100] at h
@@ -267,7 +268,7 @@ theorem disc₀ (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) (sf
   callOne := (GState.callIdle_nil rfl).callOne
 
 theorem disc (rd : ByteReader) : DisciplineS (fun _ => False) (fun _ => False) (fun _ => 0) [] (sf rd) :=
-  DisciplineS.iff_nil.mpr (disc₀ rd)
+  (DisciplineS.iff_nil rfl).mpr (disc₀ rd)
 
 /-- **The child of a final drop is unreferenced elsewhere**
 (`DisciplineS.final_unref`): `W`, `P`'s field at the run's index, at

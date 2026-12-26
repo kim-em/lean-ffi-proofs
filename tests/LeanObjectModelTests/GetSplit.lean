@@ -185,7 +185,7 @@ theorem held_g₂ (q : Nat) : heldOf [(0x40, 2)] q = heldOf [(0x40, 1)] q + if q
 theorem open₁ :
     PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) g₀ g₁ := by
   refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gPHdr) (size := 16) (l := .persistent [])
-    rfl (by decide) (by decide) List.not_mem_nil ⟨.inr ⟨rfl, gx, rfl, rfl⟩, (fun _ h => by cases h),
+    rfl (by decide) (by decide) List.not_mem_nil ⟨.inr (.inl ⟨rfl, gx, rfl, rfl⟩), (fun _ h => by cases h),
       List.not_mem_nil, fun _ h => by cases h⟩
     (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) ?_ (funext held_g₁) rfl rfl rfl rfl
     rfl rfl rfl (fun _ _ => rfl) (fun h => absurd h (not_objAt_x _ _))
@@ -399,7 +399,7 @@ theorem held_k₂ (q : Nat) : heldOf [(0x40, 1)] q = heldOf [(0x40, 2)] q - if q
 theorem openS :
     PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) k₀ k₁ := by
   refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gPHdr) (size := 16) (l := .persistent [])
-    rfl (by decide) (by decide) List.not_mem_nil ⟨.inr ⟨rfl, gx, rfl, rfl⟩, (fun _ h => by cases h),
+    rfl (by decide) (by decide) List.not_mem_nil ⟨.inr (.inl ⟨rfl, gx, rfl, rfl⟩), (fun _ h => by cases h),
       List.not_mem_nil, fun _ h => by cases h⟩
     (fun _ h => by simp [k₀] at h; subst h; rfl) (fun _ h => by simp [k₀] at h; subst h; simp [PendingOp.nodes])
     (fun _ => rfl) ?_ (funext held_k₁) rfl rfl rfl rfl rfl rfl rfl (fun _ _ => rfl)
@@ -538,7 +538,7 @@ theorem inv_T : t₀.Inv ∧ t₁.Inv ∧ t₂.Inv ∧ t₃.Inv ∧ t₄.Inv :=
 theorem okT (x : Nat) (hx : x = 0x100 ∨ x = 0x200) : (PendingOp.refGet x 0x40 .open (.persistent [])).OK t₀ := by
   rcases hx with rfl | rfl <;>
   exact ⟨by decide, List.not_mem_nil, ⟨gPHdr, 16, rfl, by decide⟩, by decide,
-    fun _ => ⟨_, rfl, by decide⟩, .inr ⟨rfl, gx0, rfl, rfl⟩, (fun _ h => by cases h), List.not_mem_nil,
+    fun _ => ⟨_, rfl, by decide⟩, .inr (.inl ⟨rfl, gx0, rfl, rfl⟩), (fun _ h => by cases h), List.not_mem_nil,
     (fun h => nomatch h), fun _ h => by cases h⟩
 
 /-- **The records are well formed at entry**: two open windows. -/
@@ -722,7 +722,7 @@ def wE : GState :=
   { wD with held := heldOf [(0x40, 2), (0x100, 2)], L := [.incPending 0x40],
             pend := [.refGet 0x100 0x40 .checked (.parked 0x100)] }
 
-def τE : RunState := ⟨wE, fun _ => 0, fun _ => False, fun _ => False⟩
+def τE : RunState := ⟨wE, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem held_E (q : Nat) :
     heldOf [(0x40, 2), (0x100, 2)] q = heldOf [(0x40, 1), (0x100, 2)] q + if q = 0x40 then 1 else 0 := by
@@ -757,7 +757,7 @@ theorem otherE : OtherStep A [] (fun _ => False) hf (fun _ => 0) (fun q => if q 
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ hw _ => absurd hw (by simp [τD, wD, GetWindow.wC, GetWindow.w, GetWindow.s, GState.writers, PendingOp.writer?]), rfl,
-    .inr (.inl checkE), fun op hop y hy o ho => ⟨⟨o, ho, rfl, id, fun _ h => h⟩, List.not_mem_nil, fun _ => rfl⟩⟩
+    .inr (.inl checkE), fun op hop y hy o ho => ⟨⟨o, ho, rfl, id, fun _ h => h⟩, List.not_mem_nil, fun _ => rfl⟩, fun op hl => by cases op with | refGet x y b l => (cases l <;> simp [PendingOp.callLent] at hl; simp [τE, wE, τD, wD, GetWindow.wC, GetWindow.w, GetWindow.s]) | _ => simp [PendingOp.callLent] at hl⟩
   · show 0 + 0 + hf q ≤ wD.held q
     rw [hf_eq, heldD]
     by_cases e₁ : q = 0x100
@@ -796,7 +796,7 @@ def wF : GState :=
   { wE with V := { wE.V with heap := LeanHeap.ofList lF }, rd := readerOf lF, L := [],
             pend := [.refGet 0x100 0x40 .incd (.parked 0x100)] }
 
-def τF : RunState := ⟨wF, fun _ => 0, fun _ => False, fun _ => False⟩
+def τF : RunState := ⟨wF, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem heap_wF : wE.V.heap.setRc 0x40 ((RelySteps.box (-1)).1.rc - 1) = LeanHeap.ofList lF := by
   rw [show wE.V.heap = wD.V.heap from rfl, heap_wD]
@@ -866,7 +866,7 @@ theorem otherF : OtherStep A [] (fun _ => False) hf (fun _ => 0) (fun _ => 0) τ
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ hw _ => absurd hw (by simp [τE, wE, GState.writers, PendingOp.writer?]), rfl,
-    .inr (.inl commitF), fun op hop y hy o ho => ?_⟩
+    .inr (.inl commitF), fun op hop y hy o ho => ?_, fun op hl => by cases op with | refGet x y b l => (cases l <;> simp [PendingOp.callLent] at hl; simp [τF, wF, τE, wE]) | _ => simp [PendingOp.callLent] at hl⟩
   · show 0 + 0 + hf q ≤ wE.held q
     rw [hf_eq, heldE]
     by_cases e₁ : q = 0x100

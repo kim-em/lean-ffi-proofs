@@ -148,7 +148,7 @@ theorem addrs₁ : gC.heapOps ++ cur₁.liveAddrs = [0x80, 0x80] := by decide
 /-- A run state of the view `V`, bytes `rd` and holdings `held`, the
 call's the same. -/
 def stOf (V : AllocView) (rd : ByteReader) (held : Nat → Nat) : RunState :=
-  ⟨⟨V, rd, held, [], [], [], [], [], [], []⟩, held, fun _ => False, fun _ => False⟩
+  ⟨⟨V, rd, held, [], [], [], [], [], [], []⟩, held, fun _ => False, fun _ => False, none⟩
 
 /-! ## 1. The persistent empty scalar array's copy -/
 

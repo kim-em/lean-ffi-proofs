@@ -220,7 +220,7 @@ protects `g` at `w` (`Discipline.winNotQ`), whatever the caller's frame
 holds, so `Discipline.protect` asks that no window be open on the object it
 protects. -/
 theorem protect_forced {Q : Nat → Prop} {hf' : Nat → Nat} {mine : Nat → Nat} {res mk : Nat × Nat → Prop} :
-    ¬ Discipline (fun a => Q a ∨ a = 0x100) hf' ⟨w, mine, res, mk⟩ :=
+    ¬ Discipline (fun a => Q a ∨ a = 0x100) hf' ⟨w, mine, res, mk, none⟩ :=
   fun hd => hd.winNotQ 0x100 0x40 .open (.parked 0x100) (List.mem_singleton_self _) (.inr rfl)
 
 /-! ## The saved word shared, from the shared closure -/
@@ -416,9 +416,9 @@ def sD : GState := { sC with rd := readerOf l }
 /-- `wC`, the window open, its bytes encoding `g`'s null slot. -/
 def wD : GState := { wC with rd := readerOf lW }
 
-def σD : RunState := ⟨sD, fun _ => 0, fun _ => False, fun _ => False⟩
+def σD : RunState := ⟨sD, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
-def τD : RunState := ⟨wD, fun _ => 0, fun _ => False, fun _ => False⟩
+def τD : RunState := ⟨wD, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem hf_eq (q : Nat) : hf q = if q = 0x100 then 1 else 0 := by
   by_cases e : q = 0x100
@@ -480,6 +480,7 @@ theorem openD :
 /-- Before the get, a state of the discipline protecting nothing: the
 call holds nothing, the caller's frame one reference to `g`. -/
 theorem discD : Discipline (fun _ => False) hf σD where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := ⟨globalCount_of_check (l := l) (hl := [(0x100, 2)]) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show 0 + hf q ≤ sD.held q
@@ -522,7 +523,13 @@ theorem otherD : OtherStep A [] (fun _ => False) hf (fun _ => 0)
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ hw _ => absurd hw (by simp [σD, sD, sC, s, GState.writers]), rfl, .inr (.inl openD),
-    fun _ h => absurd h (by simp [σD, sD, sC, s])⟩
+    fun _ h => absurd h (by simp [σD, sD, sC, s]),
+    fun op hl => by
+      cases op with
+      | refGet x y b l =>
+        cases l <;> simp [PendingOp.callLent] at hl
+        simp [σD, τD, sD, wD, wC, sC, s, w]
+      | _ => simp [PendingOp.callLent] at hl⟩
   · show 0 + 0 + hf q ≤ sD.held q
     rw [hf_eq, heldD_eq]; split <;> omega
   · rw [GState.markHeld_nil rfl]
@@ -596,9 +603,9 @@ def wDP : GState :=
     held := heldOf [(0x40, 1), (0x100, 2)]
     pend := [.refGet 0x100 0x40 .open (.parked 0x100)] }
 
-def σP : RunState := ⟨sDP, fun _ => 0, fun _ => False, fun _ => False⟩
+def σP : RunState := ⟨sDP, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
-def τP : RunState := ⟨wDP, fun _ => 0, fun _ => False, fun _ => False⟩
+def τP : RunState := ⟨wDP, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem heldP_eq (q : Nat) : sDP.held q = if q = 0x100 then 2 else 0 := by
   by_cases e : q = 0x100
@@ -657,6 +664,7 @@ theorem openP :
 call holds nothing, the caller's frame one reference to the persistent
 `g`. -/
 theorem discP : Discipline (fun _ => False) hf σP where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := ⟨globalCount_of_check (l := lP) (hl := [(0x100, 2)]) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show 0 + hf q ≤ sDP.held q
@@ -699,7 +707,13 @@ theorem otherP : OtherStep A [] (fun _ => False) hf (fun _ => 0)
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ hw _ => absurd hw (by simp [σP, sDP, GState.writers]), rfl, .inr (.inl openP),
-    fun _ h => absurd h (by simp [σP, sDP])⟩
+    fun _ h => absurd h (by simp [σP, sDP]),
+    fun op hl => by
+      cases op with
+      | refGet x y b l =>
+        cases l <;> simp [PendingOp.callLent] at hl
+        simp [σP, τP, sDP, wDP]
+      | _ => simp [PendingOp.callLent] at hl⟩
   · show 0 + 0 + hf q ≤ sDP.held q
     rw [hf_eq, heldP_eq]; split <;> omega
   · rw [GState.markHeld_nil rfl]
@@ -896,7 +910,7 @@ theorem openJ :
     PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) sJ wJ := by
   refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gPHdr) (size := 16) (l := .persistent [])
     rfl (by decide) (by decide) List.not_mem_nil
-    ⟨.inr ⟨rfl, lI.gbI, rfl, rfl⟩, (fun _ h => by cases h), List.not_mem_nil, fun _ h => by cases h⟩
+    ⟨.inr (.inl ⟨rfl, lI.gbI, rfl, rfl⟩), (fun _ h => by cases h), List.not_mem_nil, fun _ h => by cases h⟩
     (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
     writesI (fun _ => by decide)
   funext q
@@ -981,9 +995,9 @@ example : sJ.held 0x100 = 0 ∧ wJ.held 0x100 = 0 ∧ wJ₂.held 0x100 = 0 ∧ w
 through its address alone. -/
 def hfJ : Nat → Nat := fun _ => 0
 
-def σJ : RunState := ⟨sJ, fun _ => 0, fun _ => False, fun _ => False⟩
+def σJ : RunState := ⟨sJ, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
-def τJ : RunState := ⟨wJ, fun _ => 0, fun _ => False, fun _ => False⟩
+def τJ : RunState := ⟨wJ, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem pendHeldJ_eq (q : Nat) : wJ.pendHeld q = if q = 0x40 then 1 else 0 := by
   by_cases e : q = 0x40
@@ -1009,6 +1023,7 @@ theorem changedJ {x : Nat} (hx : sJ.Changed wJ x) : x = 0x100 :=
 /-- Before the get, a state of the discipline: no thread holds anything,
 `g` and `u` persistent. -/
 theorem discJ : Discipline (fun _ => False) hfJ σJ where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := ⟨globalCount_of_check (l := lI) (hl := []) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => Nat.zero_le _
   committed := RunState.committed_of_nil rfl fun q => Nat.zero_le _
@@ -1048,7 +1063,13 @@ theorem otherJ : OtherStep A [] (fun _ => False) hfJ (fun _ => 0)
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ hw _ => absurd hw (by simp [σJ, sJ, sI, GState.writers]), rfl, .inr (.inl openJ),
-    fun _ h => absurd h (by simp [σJ, sJ, sI])⟩
+    fun _ h => absurd h (by simp [σJ, sJ, sI]),
+    fun op hl => by
+      cases op with
+      | refGet x y b l =>
+        cases l <;> simp [PendingOp.callLent] at hl
+        simp [σJ, τJ, sJ, wJ, sI]
+      | _ => simp [PendingOp.callLent] at hl⟩
   · exact Nat.zero_le _
   · rw [GState.markHeld_nil rfl]
     show 0 + 0 + hfJ q + 0 + wJ.pendHeld q + sJ.L.count (.incPending q) ≤
@@ -1397,10 +1418,11 @@ theorem pendingWF_step_needs_persistent :
     · exact ⟨_, rfl, by decide⟩
     · have e : wJm.V.heap 0x40 = wJ.V.heap 0x40 := rfl
       rw [e]; exact ⟨o, ho, by rw [show wJ.V.heap 0x40 = some (RelySteps.box 0) from rfl] at ho; cases ho; decide⟩
-  · rcases (h.lender _ (List.mem_singleton_self _)).2.2.2.2.2.1 with hl | ⟨-, o, ho, h0⟩
+  · rcases (h.lender _ (List.mem_singleton_self _)).2.2.2.2.2.1 with hl | ⟨-, o, ho, h0⟩ | ⟨_, hc, -⟩
     · exact hl.1.1 rfl
     · rw [show wJm.V.heap 0x100 = some (⟨-1, 16, 0, Layout.tagRef⟩, .sealed .ref 16 [0]) from rfl] at ho
       cases ho; cases h0
+    · cases hc
 
 /-- A self-lent window saving a scalar: the persistent `g` holding
 `0x81`, opened with `g` its own lender. -/
@@ -1408,7 +1430,7 @@ def wK : GState := { wS₁ with pend := [.refGet 0x100 0x81 .open (.persistent [
 
 theorem wK_ok : (PendingOp.refGet 0x100 0x81 .open (.persistent [])).OK wK :=
   ⟨by decide, List.not_mem_nil, ⟨gPHdr, 16, rfl, by decide⟩, by decide,
-    fun h => absurd (by decide) h, .inr ⟨rfl, _, rfl, rfl⟩, (fun _ h => by cases h), List.not_mem_nil,
+    fun h => absurd (by decide) h, .inr (.inl ⟨rfl, _, rfl, rfl⟩), (fun _ h => by cases h), List.not_mem_nil,
     (fun h => nomatch h), fun _ h => by cases h⟩
 
 /-- A checked window on the scalar is not well formed (`PendingOp.OK`):
@@ -1439,6 +1461,101 @@ theorem lender_or_needs_self :
     | persistent chain =>
       simp only [PendingOp.nodes, Lender.nodes] at hnl; subst hnl
       exact hok.1.1 rfl
+    | call chain => simp [Lender.OK] at hok
   · cases hw
+
+/-! ## The call's own loan (`Lender.call`, GETWIN-2)
+
+`Lender.WinOK`'s third disjunct: the call's own get, its receiver lent by
+the call's own loan, the chain empty (the call holds the ref itself) or a
+chain of owning edges to the ref. No acquisition takes this lender
+(`Lender.OK`). -/
+
+/-- **The call's loan with an empty chain is a window lender.** -/
+theorem winOK_call_nil : Lender.WinOK s 0x100 (.call []) := .inr (.inr ⟨[], rfl, .inl rfl⟩)
+
+/-- **The call's loan along a chain of owning edges is a window lender**: `g`
+owns its slot's edge to the box. -/
+theorem winOK_call_chain : Lender.WinOK s 0x40 (.call [0x100]) :=
+  .inr (.inr ⟨[0x100], rfl, .inr ⟨by simp, fun y hy => by simp at hy; subst hy; simp [s],
+    fun k y x _ h => by cases k <;> simp at h, 0x100, rfl, gb, rfl, by decide⟩⟩)
+
+/-- **A chain that does not reach the ref is no window lender**: the box owns
+no edge to `g`. -/
+theorem not_winOK_call_unreached : ¬ Lender.WinOK s 0x100 (.call [0x40]) := by
+  rintro (h | ⟨h, -⟩ | ⟨ch, hch, h | ⟨-, -, -, src, hs, o, ho, hlt⟩⟩)
+  · simp [Lender.OK] at h
+  · cases h
+  · cases hch; cases h
+  · cases hch
+    simp only [List.getLast?_singleton, Option.some.injEq] at hs; subst hs
+    rw [show s.V.heap 0x40 = some (box (-1)) from rfl] at ho; cases ho
+    exact absurd hlt (by decide)
+
+/-- **No acquisition takes the call's loan** (`Lender.OK`), even along the
+chain `winOK_call_chain` admits for a window. -/
+theorem not_ok_call : ¬ Lender.OK s 0x40 (.call [0x100]) := fun h => by simp [Lender.OK] at h
+
+/-! ### `PendingOp.OK.lender_or`'s call disjunct, witnessed
+
+`PendingOp.OK.lender_or` gains its fifth disjunct, the call's own get
+window. Here the chain is empty, the call holding the ref itself. A chain
+that is not empty refutes main's text too (`.slot chain` parks the chain's
+head, which a call-lent window does not park): the test
+`CallLoanWitness.lender_or_needs_call_chain`. -/
+
+/-- The persistent `g` holding the scalar `0x81`, its window open and lent
+by the call's own loan with an empty chain (the call holds `g`). -/
+def wL : GState := { wS₁ with pend := [.refGet 0x100 0x81 .open (.call [])] }
+
+/-- **The opening is a step of the call's own get**: `sS`'s get on `g`,
+as `openS`, in the split relation the call's get steps by
+(`PendStepX.getOpen`, `OwnGet.step`), its lender the call's loan
+(`Lender.WinOK`'s call case). -/
+theorem openL :
+    PendStepX A (fun _ => 0) (fun q => if q = 0x81 ∧ ¬ IsScalar 0x81 then 1 else 0) sS wL := by
+  refine PendStepX.getOpen (x := 0x100) (w := 0x81) (h := gPHdr) (size := 16) (l := .call [])
+    rfl (by decide) (by decide) List.not_mem_nil
+    ⟨.inr (.inr ⟨[], rfl, .inl rfl⟩), (fun _ h => by cases h), List.not_mem_nil, fun _ h => by cases h⟩
+    (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) rfl ?_ rfl rfl rfl rfl rfl rfl rfl
+    (fun _ _ => rfl) (fun h => nomatch h.2.2.1 0 (by simp [hdrBytes_length]))
+  funext q; simp [wL, wS₁, IsScalar]
+
+/-- Its record is well formed (`PendingOp.OK`). -/
+theorem wL_ok : (PendingOp.refGet 0x100 0x81 .open (.call [])).OK wL :=
+  ⟨by decide, List.not_mem_nil, ⟨gPHdr, 16, rfl, by decide⟩, by decide,
+    fun h => absurd (by decide) h, .inr (.inr ⟨[], rfl, .inl rfl⟩), (fun _ h => by cases h),
+    List.not_mem_nil, (fun h => nomatch h), fun _ h => by cases h⟩
+
+/-- **`PendingOp.OK.lender_or`'s call disjunct is needed**: the call-lent
+window `wL`, from the opening `openL`, is well formed, yet it parks
+nothing (its word a scalar) and has no objects, so no `Lender.OK` lender
+fits it (a parked one parks its object, a chain is not empty, the call's
+loan is no acquisition's), it is no edge writer, its lender is not the
+persistent self-lender, and it is no increment check: none of main's four
+disjuncts holds. -/
+theorem lender_or_needs_call :
+    ∃ (g : GState) (op : PendingOp), op.OK g ∧
+      ¬ ((∃ (a : Nat) (l : Lender), l.OK g a ∧ op.nodes = l.nodes ∧ ∀ q, l.parkedAt q ≤ op.parked q) ∨
+        (∃ w, op = .writer w) ∨ (∃ x w b, op = .refGet x w b (.persistent [])) ∨
+          ∃ t a, op = .staleCheck t a) := by
+  refine ⟨wL, _, wL_ok, ?_⟩
+  rintro (⟨a, l, hok, hnl, hpk⟩ | ⟨w, hw⟩ | ⟨x, w, b, hx⟩ | ⟨t, a, ht⟩)
+  · cases l with
+    | parked q =>
+      have hq : q = a := hok
+      subst hq
+      have := hpk q
+      simp [Lender.parkedAt, PendingOp.parked, IsScalar] at this
+    | slot chain =>
+      simp only [PendingOp.nodes, Lender.nodes] at hnl; subst hnl
+      exact hok.1 rfl
+    | persistent chain =>
+      simp only [PendingOp.nodes, Lender.nodes] at hnl; subst hnl
+      exact hok.1.1 rfl
+    | call chain => simp [Lender.OK] at hok
+  · cases hw
+  · cases hx
+  · cases ht
 
 end LeanObjectModelTests.GetWindow

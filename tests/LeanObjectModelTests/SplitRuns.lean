@@ -157,7 +157,7 @@ end Attribution
 section CallWriters
 open LeanObjectModelTests.PendingEdge
 
-def sF : RunState := ⟨gF, fun _ => 0, fun _ => False, fun _ => False⟩
+def sF : RunState := ⟨gF, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 /-- The copier's finish is the other threads' operation step. -/
 theorem finish_env {Ψ : RetPolicy} {Q' P : Nat → Prop} {hf' : Nat → Nat} :
@@ -192,7 +192,7 @@ def lst (w : Nat) : List (Nat × Obj) := [(0x200, refO w), (0x100, boxO), (0x40,
 holds the target, then another thread swaps its word to `0x300`. -/
 def st (w : Nat) (mine : Nat → Nat) : RunState :=
   ⟨⟨⟨.ofList (lst w), [], []⟩, fun _ => none, heldOf [(0x200, 2), (0x100, 1), (0x40, 2)], [], [], [], [],
-    [], [], []⟩, mine, fun _ => False, fun _ => False⟩
+    [], [], []⟩, mine, fun _ => False, fun _ => False, none⟩
 
 def mineR : Nat → Nat := heldOf [(0x200, 1)]
 def mineB : Nat → Nat := heldOf [(0x100, 1)]
@@ -273,7 +273,7 @@ theorem env_box_stable : OtherStableReach (fun _ => 0) (st 0x40 fun _ => 0) 0x40
     (by simp [st, boxO, isUnshared, ObjBody.refs, ObjBody.fields, IsScalar]) trivial
 
 def stC : RunState := ⟨{ (st 0x40 fun _ => 0).g with pend := [.staleCheck 2 0x40] }, fun _ => 0,
-  fun _ => False, fun _ => False⟩
+  fun _ => False, fun _ => False, none⟩
 
 theorem env_box_check_access : ∀ t' a,
     (st 0x40 fun _ => 0).g.pend.count (.staleCheck t' a) < stC.g.pend.count (.staleCheck t' a) →
@@ -298,11 +298,11 @@ def lsw : List (Nat × Obj) := [(0x200, refO 0x40), (0x40, RelySteps.box (-1))]
 
 def sw : RunState :=
   ⟨⟨⟨.ofList lsw, [], []⟩, fun _ => none, heldOf [(0x200, 1)], [], [], [], [], [], [], []⟩,
-    fun _ => 0, fun _ => False, fun _ => False⟩
+    fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 /-- Its test on the target, recorded. -/
 def swC : RunState := ⟨{ sw.g with pend := [.staleCheck 1 0x40] }, fun _ => 0, fun _ => False,
-  fun _ => False⟩
+  fun _ => False, none⟩
 
 /-- Through the ref's word the other threads reach the target, -/
 theorem word_other : OtherAccessible (fun _ => 0) sw 0x40 :=

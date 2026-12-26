@@ -263,7 +263,7 @@ def mQ : Nat → Prop := fun _ => False
 
 def mhf : Nat → Nat := fun _ => 0
 
-def ms : RunState := ⟨⟨mV, mrd, mheld, [], [], [], [], [], [], []⟩, mmine, fun _ => False, fun _ => False⟩
+def ms : RunState := ⟨⟨mV, mrd, mheld, [], [], [], [], [], [], []⟩, mmine, fun _ => False, fun _ => False, none⟩
 
 theorem mwf : mV.WF A mrd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -286,6 +286,7 @@ theorem mV_only {c : Nat} {o : Obj} (h : mV.heap c = some o) : c = 0x40 ∧ o = 
   exact this
 
 theorem mdisc : Discipline mQ mhf ms where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv mV mheld [] [] from
     ⟨globalCount_of_check (l := ml) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
@@ -748,9 +749,10 @@ leaves, its ledger the entry's and that drop's skips (`DropSkips`):
 none, the count having changed. -/
 
 def qs : RunState :=
-  ⟨⟨mV, mrd, mheld, [], [], [], [], [], [], []⟩, mheld, fun _ => False, fun _ => False⟩
+  ⟨⟨mV, mrd, mheld, [], [], [], [], [], [], []⟩, mheld, fun _ => False, fun _ => False, none⟩
 
 theorem qdisc : Discipline mQ mhf qs where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv mV mheld [] [] from
     ⟨globalCount_of_check (l := ml) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
@@ -854,7 +856,7 @@ def pk : Marking where
   parked := heldOf [(0x40, 1)]
 
 def ps : RunState :=
-  ⟨⟨mV, mrd, mheld, [], [], [], [], [], [pk], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+  ⟨⟨mV, mrd, mheld, [], [], [], [], [], [pk], []⟩, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem ps_markHeld (q : Nat) : ps.g.markHeld q = heldOf [(0x40, 1)] q := by
   simp [GState.markHeld, Marking.foreign, ps, pk]
@@ -869,6 +871,7 @@ theorem ps_idle : ps.g.CallIdle := fun r hr => by
   simp only [ps, List.mem_singleton] at hr; subst hr; rfl
 
 theorem pdisc : Discipline mQ mhf ps where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv mV mheld [] [] from
     ⟨globalCount_of_check (l := ml) (by decide), fun _ h => by cases h⟩
   markHeld_le q := by
@@ -966,7 +969,7 @@ def rhf : Nat → Nat := heldOf [(0x40, 1)]
 
 def rQ : Nat → Prop := fun q => q = 0x40
 
-def rs : RunState := ⟨⟨rV, rrd, rheld, [], [], [], [], [], [], []⟩, rmine, fun _ => False, fun _ => False⟩
+def rs : RunState := ⟨⟨rV, rrd, rheld, [], [], [], [], [], [], []⟩, rmine, fun _ => False, fun _ => False, none⟩
 
 /-- A code of one argument, a scalar, which it returns, during which
 another thread releases a reference to `rC`. -/
@@ -1004,7 +1007,7 @@ theorem heldOf_one (n : Nat) {q : Nat} (e : q ≠ 0x40) : heldOf [(0x40, n)] q =
 whose caller's frame holds `hf` of `rC`'s three references. -/
 theorem rdisc_of {mine hf : Nat} (h : mine + hf ≤ 3) (hf1 : 0 < hf) :
     Discipline rQ (heldOf [(0x40, hf)])
-      ⟨⟨rV, rrd, rheld, [], [], [], [], [], [], []⟩, heldOf [(0x40, mine)], fun _ => False, fun _ => False⟩ where
+      ⟨⟨rV, rrd, rheld, [], [], [], [], [], [], []⟩, heldOf [(0x40, mine)], fun _ => False, fun _ => False, none⟩ where
   inv := show GlobalInv rV rheld [] [] from
     ⟨globalCount_of_check (l := rl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
@@ -1288,7 +1291,7 @@ def kpend : List PendingOp := [.acquire 0x300 1 (.slot [0x500])]
 
 def ks : RunState :=
   ⟨⟨kV, krd, heldOf kheldL, [.incPending 0x300], [], [], [], [], [], kpend⟩, heldOf kmineL,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, none⟩
 
 theorem kV_f : kV.heap 0x40 = some eC := rfl
 
@@ -1360,6 +1363,7 @@ theorem kpendWF : ks.g.PendingWF where
       rw [show ks.g.V.heap 0x500 = some kP from rfl] at ho; cases ho; cases hb
 
 theorem kdisc : Discipline kQ khf ks where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv kV (heldOf kheldL) [.incPending 0x300] [] from
     ⟨globalCount_of_check (l := kl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl kle
@@ -1579,7 +1583,7 @@ the caller's frame's). -/
 theorem kStart_not_other {σ : RunState} (hmk : σ.g.marks = []) (hm : σ.mine 0x300 = 1)
     (hh : σ.g.held 0x300 = 2) (hi : σ.g.L.count (.incPending 0x300) = 1) :
     ¬ OtherStep A [] kQ khf (fun _ => 0) (fun _ => 0) σ
-      ⟨{ σ.g with marks := σ.g.marks ++ [kmark] }, σ.mine, σ.mineTok, σ.hfTok⟩ := by
+      ⟨{ σ.g with marks := σ.g.marks ++ [kmark] }, σ.mine, σ.mineTok, σ.hfTok, σ.callWin⟩ := by
   intro h
   have h1 := h.notPending 0x300
   have hpk : ({ σ.g with marks := σ.g.marks ++ [kmark] } : GState).markHeld 0x300 = 1 := by
@@ -1601,7 +1605,7 @@ example (E : RuntimeEnv A) : ∃ (c p : Nat → Nat) (σ₃ : RunState),
       ApplyDom A [] kQ kQ khf idSpecs E (fun _ _ => True) 1 σ₃ 0x100 [box 3] ∧
       MarkSplit A kQ σ₃.g { σ₃.g with marks := σ₃.g.marks ++ [kmark] } ∧
       ¬ OtherStep A [] kQ khf (fun _ => 0) (fun _ => 0) σ₃
-        ⟨{ σ₃.g with marks := σ₃.g.marks ++ [kmark] }, σ₃.mine, σ₃.mineTok, σ₃.hfTok⟩ := by
+        ⟨{ σ₃.g with marks := σ₃.g.marks ++ [kmark] }, σ₃.mine, σ₃.mineTok, σ₃.hfTok, σ₃.callWin⟩ := by
   obtain ⟨s₁, hOE, hV, hrd, -, -, hL, hmk₁, -, -, -, -, -, -, -, -, hk⟩ :=
     OverCall.composeRun (A := A) (Q := kQ) (hf := khf) (k := 1) (args := [0x100, box 3]) ks
       kOverCall rfl kdisc (fun _ h => h) (fun _ h h' => absurd h h') klaid ktoks (GState.callIdle_nil rfl)
@@ -1869,7 +1873,7 @@ def xQ : Nat → Prop := fun q => q = 0x40
 
 def xQ₀ : Nat → Prop := fun _ => False
 
-def xs : RunState := ⟨⟨xV, xrd, xheld, [], [], [], [], [], [], []⟩, xmine, fun _ => False, fun _ => False⟩
+def xs : RunState := ⟨⟨xV, xrd, xheld, [], [], [], [], [], [], []⟩, xmine, fun _ => False, fun _ => False, none⟩
 
 theorem xwf : xV.WF A xrd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -1902,6 +1906,7 @@ theorem xsum (q : Nat) : heldOf [(0x40, 1)] q + heldOf [(0x40, 1)] q ≤ heldOf 
   · simp only [heldOf_one _ e]; omega
 
 theorem xdisc : Discipline xQ xhf xs where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv xV xheld [] [] from
     ⟨globalCount_of_check (l := xl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => xsum q
@@ -2056,7 +2061,7 @@ def yheld : Nat → Nat := heldOf [(0x40, 3), (0x100, 1)]
 
 def ymine : Nat → Nat := heldOf [(0x40, 2), (0x100, 1)]
 
-def ys : RunState := ⟨⟨yV, yrd, yheld, [], [], [], [], [], [], []⟩, ymine, fun _ => False, fun _ => False⟩
+def ys : RunState := ⟨⟨yV, yrd, yheld, [], [], [], [], [], [], []⟩, ymine, fun _ => False, fun _ => False, none⟩
 
 theorem ywf : yV.WF A yrd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -2095,6 +2100,7 @@ theorem ysum (q : Nat) : ymine q + xhf q ≤ yheld q := by
   simp only [ymine, yheld, xhf, z, heldOf_one _ e1]; omega
 
 theorem ydisc : Discipline xQ xhf ys where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv yV yheld [] [] from
     ⟨globalCount_of_check (l := yl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl ysum

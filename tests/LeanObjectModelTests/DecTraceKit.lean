@@ -47,7 +47,7 @@ def gs (rc : Int) (ha : Nat) (l : List (Nat × Obj)) (R B : List (Nat × Nat)) (
 
 def rs (rc : Int) (ha ma : Nat) (l : List (Nat × Obj)) (R B : List (Nat × Nat)) (pre : Nat)
     (pd : List PendingOp) (w : Option Nat) : RunState :=
-  ⟨gs ao rdf rc ha l R B pre pd, fun q => if w = some q then 0 else heldL ma l q, (· ∈ R), fun _ => False⟩
+  ⟨gs ao rdf rc ha l R B pre pd, fun q => if w = some q then 0 else heldL ma l q, (· ∈ R), fun _ => False, none⟩
 
 /-- The facts about `a`'s object and the reader family the count lemmas use. -/
 structure Arg : Prop where
@@ -224,7 +224,7 @@ def gsH (l : List (Nat × Obj)) (P B : List (Nat × Nat)) (img : List (Nat × Ob
 
 def rsH (l : List (Nat × Obj)) (P B : List (Nat × Nat)) (img : List (Nat × Obj))
     (raw : List (Nat × Nat)) (m h : Nat → Nat) : RunState :=
-  ⟨gsH l P B img raw h, m, (· ∈ raw), fun _ => False⟩
+  ⟨gsH l P B img raw h, m, (· ∈ raw), fun _ => False, none⟩
 
 /-- Holdings as a first-match lookup (`heldOf`): an entry of `base`
 shadows a later one at the same address, and a repeated address of `os`
@@ -488,7 +488,7 @@ theorem own_allocH {Q₀ Q' : Nat → Prop} {tid : Nat} {hf₀ : Nat → Nat} {m
   .inl ⟨rfl, rfl, .alloc step hc hm
     (fun _ hb hn => absurd ((List.mem_append.1 hb).resolve_right List.not_mem_nil) hn)
     (mineTok_raw (fun _ => Iff.rfl)).symm rfl
-    (fun x o h0 h1 => .inl (reads x o h0 h1)) (stQH hQ) rfl (GState.callIdle_nil rfl) rfl⟩
+    (fun x o h0 h1 => .inl (reads x o h0 h1)) (stQH hQ) rfl (GState.callIdle_nil rfl) rfl rfl rfl⟩
 
 /-- **A whole primitive between generic states is an own edge**
 (`OwnStepS.prim`). -/
@@ -501,7 +501,7 @@ theorem own_primH {Q₀ Q' : Nat → Prop} {tid : Nat} {hf₀ : Nat → Nat} {m 
     (hQ : ∀ x o, Q₀ x → LeanHeap.ofList l x = some o → 0 < o.1.rc →
       LeanHeap.ofList l' x = LeanHeap.ofList l x) :
     OwnE_R A Ψ Q₀ Q' tid hf₀ W .idle c p (rsH l P B img raw m h) (rsH l' P' B' img' raw m₂ h₂) .idle :=
-  .inl ⟨rfl, rfl, .prim step (stQH hQ) hc hm access rfl rfl (GState.callIdle_nil rfl)⟩
+  .inl ⟨rfl, rfl, .prim step (stQH hQ) hc hm access rfl rfl (GState.callIdle_nil rfl) rfl rfl⟩
 
 /-- What an edge keeps of an address: its count, holdings and bytes. -/
 theorem keeps_ofH {m m₂ h h₂ c p : Nat → Nat} {q : Nat} (hc : c q = 0) (hp : p q = 0)
@@ -846,7 +846,7 @@ theorem adopt_own {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {cw : Nat
         subst e; change heapOf ao rc l x = some o' at hx
         rw [heapOf_ne hp, lookup_none hl] at hx; cases hx
       simp [e])
-    rfl (GState.callIdle_nil rfl) rfl
+    rfl (GState.callIdle_nil rfl) rfl rfl rfl
 
 
 /-- `a` left alone: its entry, the references to it, its bytes. -/
@@ -983,7 +983,7 @@ theorem retain_own (hA : Arg ao rdf) {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {t
       · rcases hx with hx | hx
         · exact absurd (by show heapOf ao rc₁ l x = heapOf ao rc₀ l x; rw [heapOf_ne e, heapOf_ne e]) hx
         · rw [single_ne e] at hx; exact absurd hx (Nat.lt_irrefl 0))
-    rfl rfl (GState.callIdle_nil rfl)
+    rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 theorem drop_own (hA : Arg ao rdf) {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat}
     {cw : Nat → Prop} [DecidablePred cw] {hf : Nat → Nat} {rc₀ rc₁ : Int} {k ma pre : Nat}
@@ -1012,7 +1012,7 @@ theorem drop_own (hA : Arg ao rdf) {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid
       · rcases hx with hx | hx
         · exact absurd (by show heapOf ao rc₀ l x = heapOf ao rc₁ l x; rw [heapOf_ne e, heapOf_ne e]) hx
         · exact absurd hx (Nat.lt_irrefl 0))
-    rfl rfl (GState.callIdle_nil rfl)
+    rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 end Lemmas
 
@@ -1098,7 +1098,7 @@ theorem start_own {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {hf : Nat
       rcases h with h | h
       · exact absurd rfl h
       · exact absurd h (Nat.lt_irrefl 0))
-    (fun _ _ _ _ _ => rfl) rfl rfl (GState.callIdle_nil rfl)
+    (fun _ _ _ _ _ => rfl) rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 theorem finish_px {rc : Int} {ha : Nat} {l : List (Nat × Obj)} {R B : List (Nat × Nat)} {pre : Nat}
     {dst n : Nat} {o : Obj} (hdst : dst ≠ 0x40) (hH : l.lookup dst = some o)
@@ -1137,7 +1137,7 @@ theorem finish_own {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {hf : Na
       rcases h with h | h
       · exact absurd rfl h
       · exact absurd h (Nat.lt_irrefl 0))
-    (fun _ _ _ _ _ => rfl) rfl rfl (GState.callIdle_nil rfl)
+    (fun _ _ _ _ _ => rfl) rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 end Writers
 

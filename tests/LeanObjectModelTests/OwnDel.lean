@@ -54,7 +54,7 @@ abbrev tid : Nat := 7
 /-- After the test: the release of the box open for `tid`. -/
 def t₁c (rd : ByteReader) : RunState :=
   ⟨{ (t₁ rd).g with dels := [⟨some (0x400, 0), [], some (tid, 0x40)⟩] }, (t₁ rd).mine,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, none⟩
 
 theorem startAt (rd : ByteReader) (hV : V₀.WF A rd) :
     DelStepAt A (.start tid 0x400) (single 0x400) (s₀ rd).g (t₁ rd).g :=
@@ -192,11 +192,11 @@ def e : DelRun := ⟨none, [], none⟩
 
 /-- A state with two empty runs, the call's at `0`. -/
 def u₀ (rd : ByteReader) : RunState :=
-  ⟨{ (t₅ rd).g with dels := [e, e] }, (t₅ rd).mine, fun _ => False, fun _ => False⟩
+  ⟨{ (t₅ rd).g with dels := [e, e] }, (t₅ rd).mine, fun _ => False, fun _ => False, none⟩
 
 /-- After another thread's `finish`: one empty run. -/
 def u₁ (rd : ByteReader) : RunState :=
-  ⟨{ (t₅ rd).g with dels := [e] }, (t₅ rd).mine, fun _ => False, fun _ => False⟩
+  ⟨{ (t₅ rd).g with dels := [e] }, (t₅ rd).mine, fun _ => False, fun _ => False, none⟩
 
 theorem relFrame_u (rd : ByteReader) : RelFrame tid (u₀ rd) (u₁ rd) :=
   fun _ => ⟨rfl, by simp [u₀, u₁, e], rfl⟩
@@ -218,7 +218,7 @@ example : ([e, e] : List DelRun).eraseIdx 0 = [e, e].eraseIdx 1 := rfl
 
 /-- Three empty runs, the call's at `1`. -/
 def w₀ (rd : ByteReader) : RunState :=
-  ⟨{ (t₅ rd).g with dels := [e, e, e] }, (t₅ rd).mine, fun _ => False, fun _ => False⟩
+  ⟨{ (t₅ rd).g with dels := [e, e, e] }, (t₅ rd).mine, fun _ => False, fun _ => False, none⟩
 
 /-- Another thread's erase admitted at `0`, the cursor moved to `0`. -/
 theorem w_erase0 (rd : ByteReader) :

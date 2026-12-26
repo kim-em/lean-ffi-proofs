@@ -877,7 +877,7 @@ theorem tr₂_lands {h : History} (hr : Replay C h [] (r Rm m₀) tr₂) {k : Na
   rw [hx] at hx'; cases hx'
   have hwf := hr.1.1 x (List.mem_of_getElem? hx)
   obtain ⟨t, ht, -, hofc, htg⟩ := Snapshot.callTicket (hr.2.2.2.1 k x hx) hwf hpend
-  obtain ⟨u, hu, hid⟩ := himg.1 t ht hofc
+  obtain ⟨u, hu, hid⟩ := himg.1.1 t ht hofc
   have hrep := hr.1.2.2 k x b hx hb
   rw [hu] at hrep
   have hut := Snapshot.ticket_eq hwf ht hrep.1.1 hid
@@ -889,6 +889,12 @@ theorem tr₂_lands {h : History} (hr : Replay C h [] (r Rm m₀) tr₂) {k : Na
   | zero a p => exact himg2.elim
   | writer w => exact himg2.elim
   | check o => exact himg2.elim
+  | getCheck => exact himg2.elim
+  | getLand =>
+    obtain ⟨-, ⟨_, _, hrec, -⟩, -⟩ := himg2
+    unfold Ticket.ofCall at hofc
+    rw [hut, hofc] at hrec
+    cases hrec
 
 /-- In any replay of `tr₂`, the box is frozen at cuts 4 and 5: the run's
 states fix its count there at `LEAN_RC_STICKY - 1` (`Snapshot.matches`). -/

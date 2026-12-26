@@ -65,7 +65,7 @@ theorem otherIncShared {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
     OtherStep A [] Q hf (fun _ => 0) (fun q => if q = a then 1 else 0) s
       ⟨⟨V', rd', fun q => s.g.held q + (if q = a then 1 else 0) - 0,
         s.g.L ++ List.replicate (incSkipped o.1.rc 1) (.skippedInc a),
-        s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, s.mine, s.mineTok, s.hfTok⟩ := by
+        s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, s.mine, s.mineTok, s.hfTok, s.callWin⟩ := by
   have ha1 : 1 ≤ s.g.held a := by omega
   obtain ⟨haD, -⟩ := hd.inv.1.held_live ha1
   have hv : Visible hf s a := .root (.inl hvis)
@@ -88,7 +88,7 @@ theorem otherIncShared {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState}
     fun q => ?_, fun q => ?_, rfl, fun x hx => ?_, fun x o' y hx hy => ?_,
     fun x ox hx hpos hne => ?_, fun x ox o' y hx hx' hlt _ _ => ?_, rfl, rfl, fun b hb => ?_,
     OtherStep.staleRule_of fun y z _ _ => ?_, fun x hx hch => ?_, fun x hx hx' => absurd hx hx',
-    fun w hwr _ => ?_, rfl, .inl rfl, fun op hop y hy oy hoy => ?_⟩
+    fun w hwr _ => ?_, rfl, .inl rfl, fun op hop y hy oy hoy => ?_, fun _ _ => rfl⟩
   · have := hd.markHeld_le q
     simp only [GState.markHeld] at this ⊢
     omega
@@ -174,7 +174,7 @@ def Q₀ : Nat → Prop := fun _ => False
 /-- The protected objects of the forcing: `T`, added by `Discipline.protect`. -/
 def Q : Nat → Prop := fun a => Q₀ a ∨ a = 0x40
 
-def σ : RunState := ⟨⟨V, rd, held, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+def σ : RunState := ⟨⟨V, rd, held, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem wf : V.WF A rd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -197,6 +197,7 @@ theorem caller_le (q : Nat) : caller q ≤ held q := by
 
 /-- The discipline protecting nothing. -/
 theorem disc₀ : Discipline Q₀ caller σ where
+  noCallLoan _ h := by cases h
   inv := show GlobalInv V held [] [] from
     ⟨globalCount_of_check (l := l) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
@@ -670,7 +671,7 @@ def ul : List (Nat × Obj) := [(0x40, uT), (0x100, U), (0x200, P)]
 def us : RunState :=
   ⟨⟨⟨.ofList ul, [], [(0x40, 24), (0x100, 8), (0x200, 16)]⟩, readerOf ul,
     heldOf [(0x40, 2), (0x200, 1)], [], [], [], [], [], [], []⟩, single 0x200, fun _ => False,
-    fun _ => False⟩
+    fun _ => False, none⟩
 
 /-- **Publishing an unshared object into a shared thunk is rejected**:
 `OwnStepM.thunk`'s publication premise (`publish`), for a store of `U`

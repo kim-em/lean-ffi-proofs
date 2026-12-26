@@ -78,7 +78,7 @@ abbrev hf : Nat → Nat := heldOf [(t, 1)]
 flight. -/
 def sN (n : Nat) : RunState :=
   ⟨⟨V₀, rd₀, heldOf [(t, n + 1)], [], [], [], [(0x1000, 24)], [], [], []⟩, heldOf [(t, n)],
-    (· = (0x1000, 24)), fun _ => False⟩
+    (· = (0x1000, 24)), fun _ => False, none⟩
 
 /-- The entry state: the call holding none of `t`. -/
 abbrev s₀ : RunState := sN 0
@@ -150,6 +150,7 @@ theorem tl : s₀.ThreadLocal hf := RunState.threadLocal_of_ofList l₀
 /-- **The discipline at the entry**: `t` persistent, reached by the
 caller's reference; the pair's raw block the call's token. -/
 theorem disc₀ : Discipline Q hf s₀ where
+  noCallLoan _ h := by cases h
   inv := show GlobalInv V₀ (heldOf [(t, 1)]) [] [] from
     ⟨globalCount_of_check (l := l₀) (hl := [(t, 1)]) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl held_le
@@ -181,7 +182,7 @@ theorem disc₀ : Discipline Q hf s₀ where
   callMark := (GState.callIdle_nil rfl).callMark
   callOne := (GState.callIdle_nil rfl).callOne
 
-theorem disc : DisciplineS Q (fun _ => False) hf [] s₀ := DisciplineS.iff_nil.mpr disc₀
+theorem disc : DisciplineS Q (fun _ => False) hf [] s₀ := (DisciplineS.iff_nil rfl).mpr disc₀
 
 /-! ## The two retains of `t`, at count 0 -/
 
@@ -232,7 +233,7 @@ theorem retain_own (n : Nat) (hinv : (sN (n + 1)).g.Inv) (W : List Nat) (Ψ : Re
         · exact absurd rfl hx
         · exact Classical.byContradiction fun h => by simp [single, h] at hx
       rw [hx]; exact .inr (.root (.inl (by simp [sN, heldOf, List.lookup]))))
-    rfl rfl (GState.callIdle_nil rfl)⟩
+    rfl rfl (GState.callIdle_nil rfl) rfl rfl⟩
 
 theorem inv₁ : (sN 1).g.Inv :=
   ⟨globalCount_of_check (l := l₀) (hl := [(t, 2)]) (by decide), fun _ h => by cases h⟩
@@ -269,7 +270,7 @@ def s₃ : RunState :=
   ⟨⟨V₃, rd₀, fun q => heldOf [(t, 3)] q + single 0x1000 q - pairTT.2.refs.count q, [], [], [],
       raw₃, [], [], []⟩,
     fun q => heldOf [(t, 2)] q + single 0x1000 q - pairTT.2.refs.count q,
-    fun b => (b = (0x1000, 24) ∨ b ∉ [(0x1000, 24)] ++ []) ∧ b ∈ raw₃ ++ [], fun _ => False⟩
+    fun b => (b = (0x1000, 24) ∨ b ∉ [(0x1000, 24)] ++ []) ∧ b ∈ raw₃ ++ [], fun _ => False, none⟩
 
 def c₃ : GcdCursor :=
   { c₂ with rest := word.drop 3, ra := none, rb := none, st := some (.live 0x1000 t t) }
@@ -326,7 +327,7 @@ theorem adopt_own (W : List Nat) (Ψ : RetPolicy) :
       simp [Layout.ctorObjsOff] at hy1
       omega)
     (fun x o hx _ _ => by subst hx; rfl)
-    rfl (GState.callIdle_nil rfl) rfl⟩
+    rfl (GState.callIdle_nil rfl) rfl rfl rfl⟩
 
 /-- **The adoption is `GcdStep`'s `adoptState`**: the state bound live, both
 slots `t`. -/

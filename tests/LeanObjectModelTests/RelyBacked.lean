@@ -94,9 +94,9 @@ def g₀ : GState := ⟨V₀, readerOf l₀, heldOf hl, [], [], [], [], [], [], 
 def g₁ : GState := ⟨V₁, readerOf l₁, heldOf hl, [], [], [], [], [], [], []⟩
 
 /-- The call holding nothing. -/
-def t₀ : RunState := ⟨g₀, fun _ => 0, fun _ => False, fun _ => False⟩
+def t₀ : RunState := ⟨g₀, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
-def t₁ : RunState := ⟨g₁, fun _ => 0, fun _ => False, fun _ => False⟩
+def t₁ : RunState := ⟨g₁, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem ok₀ : HeapListOK A l₀ := by decide
 
@@ -176,7 +176,7 @@ theorem shrink_other : OtherStep A [] Q hf (fun _ => 0) (fun _ => 0) t₀ t₁ :
     OtherStep.staleRule_of fun _ _ _ _ => rfl,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl,
-    GState.PendKept.of_nil rfl⟩
+    GState.PendKept.of_nil rfl, fun _ _ => rfl⟩
   · show 0 + 0 + 0 + 0 ≤ heldOf hl q; omega
   · show 0 + 0 + 0 + 0 ≤ heldOf hl q; omega
   · rcases hx with hx | hx
@@ -247,7 +247,7 @@ def l : List (Nat × Obj) := [(0x40, strObj (-1))]
 
 def g : GState := ⟨.ofHeap (.ofList l), readerOf l, heldOf [(0x40, 1)], [], [], [], [], [], [], []⟩
 
-def σ : RunState := ⟨g, fun _ => 0, fun _ => False, fun _ => False⟩
+def σ : RunState := ⟨g, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem disc : Discipline (fun _ => False) (fun _ => 0) σ :=
   disc_of ⟨globalCount_of_check (l := l) (hl := [(0x40, 1)]) (L := []) (D := []) (by decide),
@@ -443,9 +443,9 @@ def g₂ : GState :=
 
 def g₃ : GState := { g₂ with V := VK l₃, rd := readerOf l₃, held := heldOf [(0x40, 1)], pend := [] }
 
-def σ₂ : RunState := ⟨g₂, fun _ => 0, fun _ => False, fun _ => False⟩
+def σ₂ : RunState := ⟨g₂, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
-def σ₃ : RunState := ⟨g₃, fun _ => 0, fun _ => False, fun _ => False⟩
+def σ₃ : RunState := ⟨g₃, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem heap_cases {a b : Obj} {x : Nat} {o : Obj}
     (h : LeanHeap.ofList [(0x40, a), (0x100, b)] x = some o) :
@@ -543,7 +543,10 @@ theorem otherClose : OtherStep A [] Q hf (fun q => if q = 0x40 ∧ ¬ IsScalar 0
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ hw _ => absurd hw (by simp [σ₂, g₂, GState.writers, PendingOp.writer?]), rfl, .inr (.inl closeK),
-    fun op hop y hy => ?_⟩
+    fun op hop y hy => ?_, fun op h => by
+      have hz : ∀ l : List PendingOp, (∀ o ∈ l, o.callLent = false) → l.count op = 0 :=
+        fun l hl => List.count_eq_zero.mpr fun hm => by rw [hl _ hm] at h; cases h
+      rw [hz _ (by simp [σ₃, g₃, PendingOp.callLent]), hz _ (by simp [σ₂, g₂, PendingOp.callLent])]⟩
   · show (if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) + 0 + 0 ≤ heldOf [(0x40, 2)] q
     by_cases e : q = 0x40
     · subst e; decide
@@ -667,7 +670,7 @@ theorem stutter_of {Q : Nat → Prop} {hf : Nat → Nat} (s : RunState) (hp : s.
     OtherStep.staleRule_of fun _ _ _ _ => rfl,
     fun x _ h => ?_, fun _ h h' => absurd h h',
     fun _ hw _ => absurd hw (by rw [GState.writers_nil hp]; exact List.not_mem_nil), rfl, .inl rfl,
-    GState.PendKept.of_nil hp⟩
+    GState.PendKept.of_nil hp, fun _ _ => by simp [hp]⟩
   · have := hle q; omega
   · have := hle q
     simp only [Nat.sub_self, Nat.add_zero, Nat.min_self]; omega

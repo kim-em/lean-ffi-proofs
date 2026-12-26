@@ -86,6 +86,7 @@ import LeanObjectModelTests.OwnForceSharedWinner
 import LeanObjectModelTests.OwnForceSharedFresh
 import LeanObjectModelTests.MarkPrivate
 import LeanObjectModelTests.GetWindow
+import LeanObjectModelTests.CallLoanWitness
 import LeanObjectModelTests.GetSplit
 import LeanObjectModelTests.GetCommitGuard
 import LeanObjectModelTests.StaleInc
@@ -124,6 +125,7 @@ import LeanObjectModelTests.BackedFixture
 import LeanObjectModelTests.IRunBuildSlow
 import LeanObjectModelTests.IRunBuildMixed
 import LeanObjectModelTests.OwnRelDisc
+import LeanObjectModelTests.NoWinNarrow
 import LeanObjectModelTests.IRunBuildGuarded
 import LeanObjectModelTests.SeqR
 import LeanObjectModelTests.OwnDel
@@ -136,6 +138,8 @@ import LeanObjectModelTests.DelPhase
 import LeanObjectModelTests.DelFrame
 import LeanObjectModelTests.ActorWitness
 import LeanObjectModelTests.EpisodeReplay
+import LeanObjectModelTests.EpisodeReplayGet
+import LeanObjectModelTests.MainTextWitness
 import LeanObjectModelTests.TempRunOn
 import LeanObjectModelTests.ReplayReads
 import LeanObjectModelTests.ReplayReadsCascade
