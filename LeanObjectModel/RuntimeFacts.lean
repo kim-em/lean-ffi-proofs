@@ -403,6 +403,11 @@ theorem AllocView.WF.ctorResult {E : RuntimeEnv A} {V V' : AllocView} {rd rd' rd
     · simp [h] at hr
     · exact h
 
+/-- The deletion loop drops each reference of a body once: its order
+(`delRefs`) has the body's references. -/
+theorem delRefs_count (b : ObjBody) (x : Nat) : (delRefs b).count x = b.refs.count x := by
+  unfold delRefs; split <;> simp
+
 /-! ## Non-vacuity -/
 
 /-- `rd` with the bytes `bs` written from `a`. -/

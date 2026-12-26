@@ -4837,14 +4837,47 @@ and its exit are on main.
         DEL-TASK-DEACTIVATE's, open until task deactivation is modelled or
         ruled out.
       Open, in two parts:
-      - DEL-COLD-TOTAL (DEL-INTERLEAVED): that `lean_dec_ref_cold`
-        returns in its domain: a `DecRefCold` `.ok` outcome from
-        `DropPreGlobal` (which `OwnRel.final` takes as a premise beside
-        it), from the existence of a `Deletion` under the global count, by
-        a measure on the objects the worklist has yet to scan. Exit: those
-        two theorems; it lands before DEL-INTERLEAVED-CMP, whose headline
-        result takes the `.ok` outcome from it.
-      - DEL-INTERLEAVED-CMP (DEL-INTERLEAVED; waiting on DEL-COLD-TOTAL):
+      - DEL-COLD-TOTAL (done; owner: DEL-INTERLEAVED): `lean_dec_ref_cold`
+        returns in its domain (`LeanObjectModel/DropTotal.lean`).
+        `Deletion.exists_of_globalCount`: from the global count, the
+        drop's ledger condition (`DropLedgerOK`), a held reference to the
+        root and its final drop, a `Deletion` exists. The root's liveness is
+        no premise: the held reference gives it (`GlobalCount.held_live`).
+        `DropPreGlobal.exists_decRefCold`: from `DropPreGlobal`, a
+        `DecRefCold` `.ok` outcome, at every root count. Decided: no
+        premise on the root's count, because the model's `decRefCold`
+        returns a count at every other count, and the root restriction
+        stays with the conversion to `DecRef`
+        (`DropPreGlobal.decRefCold_skips`). `DropPreGlobal.exists_decRef`:
+        the same for `DecRef`; both are instances of
+        `DropPreGlobal.exists_dropBy`, for any count primitive that frees
+        only where `decRef` does. This is the model's totality:
+        the runtime's direct call on a single-threaded count above `1` is
+        outside its contract in every build (`DecRefColdPre`); it asserts
+        in a build with assertions (`lean_is_never_freed`, lean.h:695) and
+        otherwise returns without a write (object.cpp:474). Both theorems
+        are about the model's loop, not the C worklist: the first's
+        premises admit a final drop of a task, which the runtime hands to
+        `deactivate_task` (object.cpp:417-419) and the second's domain
+        excludes (`DropFrees`, as `DropPre` does). The
+        proof simulates `delLoop` slot by slot (`scan_sim`, `run_sim`),
+        the drops paid to each object counted per scanned slot, and
+        bounds them by the count (`dropBudget`), so no object is queued
+        twice and the loop ends within the support's length of iterations.
+        Tests (`tests/LeanObjectModelTests/DropTotal.lean`): the loop's
+        LIFO order, two equal slots, a survivor's count and a surviving
+        cycle, the outcome at `DropGlobal`'s pending-copy fixture, the
+        outcomes that delete nothing (a box at `-2` moved to `-1`, at `2`
+        left unchanged), `DecRef` at the box at `2` (moved to `1`) and at
+        the pending-copy fixture, the cold path's deletion at a root at
+        `-1` with two changed survivor words and every byte between them
+        kept; and a negative for each premise, the others
+        holding and no `Deletion` existing (`N₀`: the global count; `N₁`,
+        `N₂`: the ledger condition's target and source restrictions;
+        `N₃`: the held reference; `N₄`: the final drop).
+        `delRefs_count` moves to `LeanObjectModel/RuntimeFacts.lean`.
+      - DEL-INTERLEAVED-CMP (DEL-INTERLEAVED; unblocked: its headline
+        result takes the `.ok` outcome from `DropPreGlobal.exists_decRefCold`):
         the comparison itself. Exit: a statement
         of which other threads' actions and which observations the atomic
         landing must reproduce (`DelSameResult` compares the view and the
