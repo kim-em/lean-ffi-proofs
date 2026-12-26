@@ -1168,4 +1168,80 @@ theorem DelWalk.ledger_interval {d : Bool} {i : Nat} {s : RunState} {tr : List R
     rw [Nat.one_mul, hstep, ← Nat.add_assoc]
     omega
 
+/-! ## The window theorem -/
+
+/-- **The account of one window of the call's split deletion** (not
+trusted; DEL-CMP-ACCOUNT's headline): a `SeqRD` trace whose first edge is
+the call's own, from an open release on `a` at the cut `s`, to the phase
+`del a 0` (so the edge is the split deletion's start, not the atomic final
+landing `OwnE_R` also admits there), then on from the start's cut; with
+`SeqRD.phase`'s obligations over the whole trace, verbatim, and the cut
+invariant at `s`. Then:
+
+- the first edge is the start (`OwnDelStart`), pushing the run with the root
+  `a` active at slot `0` and an empty worklist at index `0`;
+- there is a spine (`DelWalk`): the trace after the start is a walk over its
+  prefix with that spine, either the whole of it without reaching the exit,
+  or ending at the exit, the rest a `SeqRD` trace from `idle`;
+- the cut invariant holds at every cut of the walk.
+
+Every clause of the account is then read off this spine and the cuts:
+the run at every cut (`DelWalk.run_at`); the label guards
+(`DelWalk.guarded`); frees in activation order and claims as activations,
+at every cut and at the exit (`DelWalk.order_at`, `DelWalk.order_done`);
+the sources' bodies kept from claim to free (`DelWalk.body_stable`); an
+undischarged slot's target present, off `D` and of one lifetime throughout
+(`DelWalk.slot_lifetime`); no lifetime freed twice
+(`DelWalk.free_lifetimes_ne`); the counts and the ledger over any interval
+(`DelWalk.rc_interval`, `DelWalk.ledger_interval`, `OwnDelLoop.free_stale`);
+and the spine is unique once its indices are erased (`DelWalk.erase_eq`). -/
+theorem SeqRD.window_acct {W : List Nat} {a : Nat} {rcT : Int} {temp : Bool} {s s₁ : RunState}
+    {c p : Nat → Nat} {tr : List RunStep} {φₑ : PhaseRD}
+    (h₀ : SeqRD A Ψ Q₀ Q P tid hf W (.base (.rel a rcT temp)) s [⟨true, c, p, s₁⟩] (.del a 0))
+    (h₁ : SeqRD A Ψ Q₀ Q P tid hf (GRunS.endW W s [⟨true, c, p, s₁⟩]) (.del a 0) s₁ tr φₑ)
+    (hQ₀ : ∀ a, Q₀ a → Q a) (hM : ∀ a, Q a → ¬ Q₀ a → 0 < hf a) (Ex : List RunStep → List Nat)
+    (hbase : ∀ pre post c' p' u₁ ψ ψ₁,
+      (⟨true, c, p, s₁⟩ :: tr : List RunStep) = pre ++ ⟨true, c', p', u₁⟩ :: post →
+      OwnE_R A Ψ Q₀ Q tid hf (GRunS.endW W s pre) ψ c' p' (RunStep.last s pre) u₁ ψ₁ →
+      OwnLayOb A hf (Ex pre) (Ex (pre ++ [⟨true, c', p', u₁⟩])) (RunStep.last s pre) u₁)
+    (hdel : ∀ pre post c' p' u₁,
+      (⟨true, c, p, s₁⟩ :: tr : List RunStep) = pre ++ ⟨true, c', p', u₁⟩ :: post →
+      OwnDelEdge A tid c' p' (RunStep.last s pre) u₁ → Ex (pre ++ [⟨true, c', p', u₁⟩]) = Ex pre)
+    (henv : ∀ pre post c' p' u₁,
+      (⟨true, c, p, s₁⟩ :: tr : List RunStep) = pre ++ ⟨false, c', p', u₁⟩ :: post →
+      Ex (pre ++ [⟨false, c', p', u₁⟩]) = Ex pre)
+    (hcut : PhaseCut A Q P tid hf (Ex []) W (.base (.rel a rcT temp)) s) :
+    OwnDelStart A tid a c p s s₁ ∧ s₁.g.dels[0]? = some ⟨some (a, 0), [], none⟩ ∧
+      ∃ (d : Bool) (tr₁ tr₂ : List RunStep) (sp : List DelEdge), tr = tr₁ ++ tr₂ ∧
+        DelWalk A Ψ Q P tid hf d 0 s₁ tr₁ sp ∧
+        ((d = false ∧ tr₂ = []) ∨
+          (d = true ∧ ∃ W', SeqRD A Ψ Q₀ Q P tid hf W' (.base .idle) (RunStep.last s₁ tr₁) tr₂ φₑ)) ∧
+        ∀ k ≤ tr₁.length, ∃ E W φ, PhaseCut A Q P tid hf E W φ (cutAt s₁ tr₁ k) := by
+  have hst : OwnDelStart A tid a c p s s₁ := by
+    cases h₀ with
+    | own step _ _ _ rest =>
+      cases rest
+      rcases step with ⟨ψ, ψ₁, -, e, -⟩ | ⟨a', rcT', t', e, e', hs⟩ | ⟨a', j, act, e, -⟩ |
+          ⟨a', j, e, -⟩
+      · cases e
+      · cases e; cases e'; exact hs
+      · cases e
+      · cases e
+  have hr₀ : s₁.g.dels[0]? = some ⟨some (a, 0), [], none⟩ := by
+    rw [hst.frameAt.1]; rfl
+  have hF : SeqRD A Ψ Q₀ Q P tid hf W (.base (.rel a rcT temp)) s (⟨true, c, p, s₁⟩ :: tr) φₑ :=
+    GRunS.SeqOn.append_iff (tr₁ := [⟨true, c, p, s₁⟩]) |>.mpr ⟨_, h₀, h₁⟩
+  obtain ⟨d, tr₁, tr₂, sp, htr, hw, hend⟩ := SeqRD.walk h₁ ⟨_, hr₀⟩
+  refine ⟨hst, hr₀, d, tr₁, tr₂, sp, htr, hw, hend, fun k hk => ?_⟩
+  have eF : (⟨true, c, p, s₁⟩ :: tr : List RunStep) =
+      (⟨true, c, p, s₁⟩ :: tr₁.take k) ++ (tr₁.drop k ++ tr₂) := by
+    rw [htr, List.cons_append, ← List.append_assoc, List.take_append_drop]
+  have hF' := hF
+  have hb := hbase
+  have hd := hdel
+  have he := henv
+  rw [eF] at hF' hb hd he
+  obtain ⟨φₘ, -, hc⟩ := SeqRD.phase_cut hF' hQ₀ hM Ex hb hd he hcut
+  exact ⟨_, _, _, hc⟩
+
 end LeanObjectModel
