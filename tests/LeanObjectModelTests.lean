@@ -86,6 +86,7 @@ import LeanObjectModelTests.OwnForceSharedFresh
 import LeanObjectModelTests.MarkPrivate
 import LeanObjectModelTests.GetWindow
 import LeanObjectModelTests.GetSplit
+import LeanObjectModelTests.GetCommitGuard
 import LeanObjectModelTests.StaleInc
 import LeanObjectModelTests.CheckedLand
 import LeanObjectModelTests.SplitRuns
