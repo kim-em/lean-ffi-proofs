@@ -157,6 +157,7 @@ theorem cmp_rich {rd : ByteReader} (hV : Va.WF A rd) (VA : AllocView) (rdL : Byt
   obtain ⟨hby, hcw⟩ := hB RS (bytesSG rd hsp)
   obtain ⟨rc'', hdec, hHA⟩ := hD.survivors 0x100 (RelySteps.box (-2)) rfl (by decide)
   have he : edgesFrom Va.heap [0x400] 0x100 = 1 := by decide
+  change decN _ (edgesFrom Va.heap [0x400] 0x100) = some rc'' at hdec
   rw [he] at hdec
   have hrc := Option.some.inj (hdec.symm.trans (show decN (-2) 1 = some (-1) by decide))
   subst hrc
@@ -169,7 +170,7 @@ theorem cmp_rich {rd : ByteReader} (hV : Va.WF A rd) (VA : AllocView) (rdL : Byt
   refine ⟨sp, hsp, ⟨j, act, hy₀, hact, by simpa [cursorOf] using (hloop 0 j act hy₀).1,
     (hloop 0 j act hy₀).2⟩, ?_, ?_, fun k hk => ?_, hex.1, hR, ⟨L₂, by rw [hVA]; exact hS, hM'⟩,
     hby 0x88 (show (0x88 : Nat) ≠ 0x200 by decide) (fun h => by have := freedStore_root h; omega),
-    hcw 0x100 _ (by decide) hx (fun i hi => by show _ + i ≠ 0x200; omega)⟩
+    hcw 0x100 _ (show quietT Va.heap [0x400] 0x100 = true by decide) hx (fun i hi => by show _ + i ≠ 0x200; omega)⟩
   · obtain ⟨y, hy, hye⟩ := get_of_erase hsp (m := 5) (x := .env .keep 0) rfl
     obtain ⟨e, i₁, rfl⟩ := env_of_erase hye
     obtain ⟨c', p', htr, hO, hRF, hAp, hcur⟩ := henv 5 e i₁ hy

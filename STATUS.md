@@ -4782,12 +4782,14 @@ and its exit are on main.
       atomic domain. For own-only runs this is proved:
       `OwnDelRunOnly.eq_final` (`LeanObjectModel/OwnDelPerm.lean`); runs
       interleaved with other threads' edges are DEL-INTERLEAVED.
-    - DEL-INTERLEAVED (DEL-INTERLEAVED, from Interference): the call's split deletion
+    - DEL-INTERLEAVED (done; DEL-INTERLEAVED, from Interference): the call's split deletion
       run with other threads' edges between its steps (`SeqRD`) compared
       with the atomic landing; the own-only comparison is OP3-5-DEL's
       (`OwnDelRunOnly`). Exit: a comparison theorem over interleaved
       `SeqRD` runs, or a statement here of why the own-only comparison
-      suffices. Proved so far (`LeanObjectModel/DelRecord.lean`,
+      suffices. Done by the exit's first clause, "a comparison theorem over
+      interleaved `SeqRD` runs": `SeqRD.cmp_landing`
+      (`LeanObjectModel/DelCmp.lean`; DEL-INTERLEAVED-CMP, below). Proved (`LeanObjectModel/DelRecord.lean`,
       `LeanObjectModel/DelInterleaved.lean`):
       - the record's invariant at a run's end from `RecordJ` at its entry
         and the global invariant and the deletions' shape (`Inv`,
@@ -4903,7 +4905,7 @@ and its exit are on main.
         `N₂`: the ledger condition's target and source restrictions;
         `N₃`: the held reference; `N₄`: the final drop).
         `delRefs_count` moves to `LeanObjectModel/RuntimeFacts.lean`.
-      - DEL-INTERLEAVED-CMP (DEL-INTERLEAVED; unblocked: its headline
+      - DEL-INTERLEAVED-CMP (done; DEL-INTERLEAVED; unblocked: its headline
         result takes the `.ok` outcome from `DropPreGlobal.exists_decRefCold`):
         the comparison itself. Exit: a statement
         of which other threads' actions and which observations the atomic
@@ -4918,6 +4920,60 @@ and its exit are on main.
         hand-off, a schedule over two children and a sticky count each
         defeat every serial placement of the atomic landing. Identity is by
         allocation lifetime, with no premise that an address is not reused.
+        The statement: the other threads' actions the landing must
+        reproduce are every other thread's edge of the window, each its step
+        (`OtherStepT`), its frame on the call's releases (`RelFrame`) and an
+        edit `EnvE_RDAt` admits, the call's run moved to the edit's cursor
+        (`SeqRD.delCursor`). No edit is tied to the other thread's action:
+        the account is over the spine with its indices erased, and two walks
+        over one trace have equal erased accounts (`DelWalk.account_erase`),
+        so the comparison observes no run identity. The observations
+        reproduced are, where the other threads' edges are quiet on the
+        landing's support for the counts (`QuietCount`): the frees and the
+        support's survivors' entries, blocks and entry lifetimes
+        (`QuietCountResult`); where they are quiet for the ledger too
+        (`QuietLedger`), the ledger's rows about the support, up to order;
+        and on each byte set `R` they keep (`QuietBytes`), the bytes off the
+        landing's freed storage (`freedStore`) and the survivors' count
+        words. Not reproduced: a whole-state `DelSameResult`, and the bytes
+        without these premises. The hand-offs are not quiet and free what
+        the landing keeps or keep what it frees
+        (`DelQuietHandoff.handoff_not_quiet`,
+        `DelQuietHandoff1.handoff1_not_quiet`). The bytes need the counts
+        (`DelQuietHandoff.bytes_need_count`). A block's tail past a freed
+        extent is not fixed by the extents (`DelQuietTail.extent_only_fails`).
+        Three equal runs give one trace two spines
+        (`DelAccount.spines_differ`, `DelAccount.erase_three`). An
+        address-based statement fails under reuse
+        (`DelAccount.address_statement_fails`).
+        Done by the exit's clauses "a statement of which other threads'
+        actions and which observations the atomic landing must reproduce"
+        (the statement above) and "the theorem over interleaved `SeqRD`
+        runs": `SeqRD.cmp_landing` (`LeanObjectModel/DelCmp.lean`). From the
+        open release to the deletion start and on (`SeqRD`), under
+        `SeqRD.window_acct`'s premises and the atomic drop in its domain at
+        the split start, it gives one walk with its spine, and on it the three
+        parts' conclusions: each own loop edge the call's loop step at the
+        spine's cursor, the exit at the cursor, each other thread's edge its
+        step, frame and edit (`DelWalk.env_at`, `DelWalk.finish_cursor`); the
+        cut invariants, the account at every cut over the erased spine and
+        the exit's frees and claims; and against each `.ok` outcome its
+        deletion, bytes and skips (`DropSkips`), with the counts' result,
+        the ledger's rows about the support, the bytes off the freed storage
+        and the survivors' count words under the quiet premises. Tests
+        (`tests/LeanObjectModelTests/DelCmp.lean`), each from an open release
+        reached from an idle entry, the spine pinned once erased: the quiet
+        interleaved store (`DelCmpRich.cmp_rich`), where the store is edge
+        `5`'s step and frame, the ledger's rows about the support are the
+        skipped drop of `0x80`, and a payload byte and `0x100`'s count word
+        are the landing's; and the claim, the skipped increment and the block's
+        tail (`DelCmpTail.cmp_tail`, `DelQuietTail`'s walk sequenced),
+        where the sticky increment adding `.skippedInc 0x240` is edge `1`'s
+        step and frame, the exhausting add claiming `0x100` is edge `2`, and the
+        exit's ledger keeps the row while the landing's skips about the
+        support are none. In that test `0x118`, past the child's extent in its
+        block, is freed storage changed at the exit, and the byte past the
+        block is the landing's.
         Three parts:
         - DEL-CMP-FRAME (done; owner: DEL-INTERLEAVED): the call's
           own edges at the moving cursor (`LeanObjectModel/DelFrame.lean`).
