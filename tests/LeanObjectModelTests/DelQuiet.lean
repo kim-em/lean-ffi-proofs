@@ -293,7 +293,8 @@ theorem liveZ (rd : ByteReader) :
       ¬ ∀ m e i₁, spZ[m]? = some (.env e i₁) → (cutAt (σ₄ rd) (trZ rd) m).g.V.heap 0x40 = none :=
   ⟨rfl, rfl, fun h => by have := h 0 .push 1 rfl; cases this⟩
 
-/-- **The other thread's edge writes outside the support**: it puts `Z`
+/-- **The other thread's edge starts the deletion of `Z`, outside the
+support**: heap, blocks and bytes kept, it consumes its reference, puts `Z`
 (`0x80`, not in the support) on the deletion set and pushes its run. -/
 theorem writesZ (rd : ByteReader) :
     quietT V₁.heap [0x40] 0x80 = false ∧
@@ -525,8 +526,9 @@ def spK : List DelEdge :=
     .loop 0 (.check 0 tid 0x400 3 0x100 (-2)), .loop 0 (.commit 0 tid 0x400 3 0x100),
     .loop 0 (.free 0 tid 0x400), .finish 0]
 
-/-- **The walk**, from `DelPhase`'s open release of `R` (`cut₀`, reached
-from an idle entry in `DelAccountHandoff.cutEH`): the two skips, the frozen
+/-- **The walk**, from the cut after the call's split start (`ownStartM`)
+at `DelPhase`'s open release of `R` (`cut₀`, which
+`DelAccountHandoff.seqCheckR` reaches from an idle entry): the two skips, the frozen
 one's skipped drop recorded; the tests and adds at `0xC0` and `0x100`; the
 root's free; the exit. -/
 theorem walkK {rd : ByteReader} (hV : Va.WF A rd) :

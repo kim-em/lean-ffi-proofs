@@ -5048,8 +5048,8 @@ and its exit are on main.
             `DelLedgerInv.step`, with the label's effect as its transition
             premise given the run and ledger invariants before it, the
             statement of `OwnDelLoop.ledgerInv` unchanged; tests: another
-            thread's edge while a support object holds its entry lifetime,
-            writing outside the support; an own-only deletion with a
+            thread's edge, the start of a deletion outside the support,
+            while a support object holds its entry lifetime; an own-only deletion with a
             skipped child, the ledger's rows about the support changed by
             its `skippedDrop` row; a hand-off that is not quiet, and frees an
             object the landing keeps.
