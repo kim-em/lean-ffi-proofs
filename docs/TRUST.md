@@ -708,6 +708,8 @@ LedgerClean
   NodeBytes
   LinkChain
   RunBytes
+  # DEL-INTERLEAVED-CMP's own-edge frame, DelFrame.lean
+  DelAct.WritesAt
   # OPSPLIT 3, OP3-6a's proof devices and headroomAt's ledger premise, EpisodeReplay.lean
   EpisodeReplay.SpendInv
   EpisodeReplay.EntrySpend
