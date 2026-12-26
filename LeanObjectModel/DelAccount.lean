@@ -203,13 +203,17 @@ What "allocator-backed after" pins (`AllocBacked`): for a body `array`,
 blocks`, of any size. The second is weaker: it says nothing of the block's
 size against the object. Neither form states `o'.extent = o.extent`.
 
-This is the checked support of `liveAt`'s identity, under which a `some →
-some` heap entry carries its lifetime. A state pair cannot tell an
-in-place change from a free and a reallocation at the same address within
-one step, so the identity itself is a definition. Its fidelity rests on the
-model's steps being the runtime's atomic steps (the trusted step
-definitions' rows, docs/TRUST.md), and on no arm of the model freeing and
-reallocating at one address, as each arm's premises encode: an adopted
+This is the checked support of `liveAt`'s identity, which is heap-presence
+identity: a `some → some` heap entry carries its lifetime. A state pair
+cannot tell an in-place change from a free and a reallocation at the same
+address within one step, so the identity itself is a definition, and this
+theorem proves only what the endpoints show. That a `some → some` entry is
+one object is the trusted reading of the step definitions (their rows,
+docs/TRUST.md): the model's steps are the runtime's atomic steps, and no
+arm frees and reallocates at one address. For an `assumed` edge that
+reading is the trusted interpretation of the edge alone: its kept blocks
+and exclusive changes do not establish the history, nor does
+`BackingKept` for the other arms. The arms' premises that support it: an adopted
 object's address is absent before (`AllocView.publish`, `AllocStep.adopt`'s
 heap premise); a copy's or an ensure's result lies on fresh storage apart
 from the input view (`AllocView.FreshBlock.heap_none`, Runtime.lean), so
@@ -336,34 +340,6 @@ inductive DelWalk (A : AddrProfile) (Ψ : RetPolicy) (Q P : Nat → Prop) (tid :
       DelWalk A Ψ Q P tid hf d i₁ s₁ tr sp →
       DelWalk A Ψ Q P tid hf d i s (⟨false, c, p, s₁⟩ :: tr) (.env e i₁ :: sp)
 
-/-- **A `SeqRD` trace in the call's deletion has a spine** (not trusted):
-from a cut at phase `del a i` whose run at `i` exists, the trace splits into
-a walk with its spine and a remainder: the walk covers the whole trace
-without reaching the exit, or ends at the exit, after which the remainder
-is a `SeqRD` trace from `idle`. -/
-theorem SeqRD.walk {φₑ : PhaseRD} {a : Nat} :
-    ∀ {i : Nat} {s : RunState} {tr : List RunStep} {W : List Nat},
-      SeqRD A Ψ Q₀ Q P tid hf W (.del a i) s tr φₑ → (∃ r, s.g.dels[i]? = some r) →
-      ∃ (d : Bool) (tr₁ tr₂ : List RunStep) (sp : List DelEdge), tr = tr₁ ++ tr₂ ∧
-        DelWalk A Ψ Q P tid hf d i s tr₁ sp ∧
-        ((d = false ∧ tr₂ = []) ∨
-          (d = true ∧ ∃ W', SeqRD A Ψ Q₀ Q P tid hf W' (.base .idle) (RunStep.last s tr₁) tr₂ φₑ))
-  | i, s, [], _, _, _ => ⟨false, [], [], [], rfl, .stop, .inl ⟨rfl, rfl⟩⟩
-  | i, s, ⟨false, c, p, s₁⟩ :: tr, W, h, ⟨r, hr⟩ => by
-    obtain ⟨hst, hrf, e, i₁, hc, happ, hr₁, rest⟩ := h.delCursor hr
-    obtain ⟨d, tr₁, tr₂, sp, htr, hw, hend⟩ := SeqRD.walk rest ⟨r, hr₁⟩
-    exact ⟨d, ⟨false, c, p, s₁⟩ :: tr₁, tr₂, .env e i₁ :: sp, by rw [htr]; rfl,
-      .env ⟨_, hst⟩ hrf happ hc hw, hend⟩
-  | i, s, ⟨true, c, p, s₁⟩ :: tr, W, h, ⟨r, hr⟩ => by
-    rcases h.ownFrame with ⟨act, hl, rest⟩ | ⟨hfin, rest⟩
-    · obtain ⟨r', hr', hdl, -⟩ := hl.effect
-      have hlt : i < s.g.dels.length := (List.getElem?_eq_some_iff.mp hr').1
-      obtain ⟨d, tr₁, tr₂, sp, htr, hw, hend⟩ :=
-        SeqRD.walk rest ⟨_, by rw [hdl, List.getElem?_set_self hlt]⟩
-      exact ⟨d, ⟨true, c, p, s₁⟩ :: tr₁, tr₂, .loop i act :: sp, by rw [htr]; rfl,
-        .loop hl hw, hend⟩
-    · exact ⟨true, [⟨true, c, p, s₁⟩], tr, [.finish i], rfl, .finish hfin, .inr ⟨rfl, _, rest⟩⟩
-
 /-! ## Cuts and allocation lifetimes -/
 
 /-- The state at cut `k` of a trace from `s`: cut `0` is `s`, cut `k + 1`
@@ -458,6 +434,62 @@ def cursorOf (i : Nat) (sp : List DelEdge) : Nat := sp.foldl (fun i e => e.curso
 theorem runAfter_eraseIdx (act : DelAct) (r : DelRun) : act.eraseIdx.runAfter r = act.runAfter r := by
   cases act <;> rfl
 
+/-- **A `SeqRD` trace in the call's deletion has a spine** (not trusted):
+from a cut at phase `del a i` whose run at `i` exists, the trace splits into
+a walk with its spine and a remainder: the walk covers the whole trace
+without reaching the exit, or ends at the exit, after which the remainder
+is a `SeqRD` trace from `idle`. Each prefix of the walk before the exit is
+a `SeqRD` trace to the phase `del a` at the spine's cursor, and the whole
+walk, if it reaches the exit, one to `idle`. -/
+theorem SeqRD.walk {φₑ : PhaseRD} {a : Nat} :
+    ∀ {i : Nat} {s : RunState} {tr : List RunStep} {W : List Nat},
+      SeqRD A Ψ Q₀ Q P tid hf W (.del a i) s tr φₑ → (∃ r, s.g.dels[i]? = some r) →
+      ∃ (d : Bool) (tr₁ tr₂ : List RunStep) (sp : List DelEdge), tr = tr₁ ++ tr₂ ∧
+        DelWalk A Ψ Q P tid hf d i s tr₁ sp ∧
+        ((d = false ∧ tr₂ = []) ∨
+          (d = true ∧ ∃ W', SeqRD A Ψ Q₀ Q P tid hf W' (.base .idle) (RunStep.last s tr₁) tr₂ φₑ)) ∧
+        (∀ k, (∀ e ∈ sp.take k, e.isFinish = false) →
+          SeqRD A Ψ Q₀ Q P tid hf W (.del a i) s (tr₁.take k) (.del a (cursorOf i (sp.take k)))) ∧
+        (d = true → SeqRD A Ψ Q₀ Q P tid hf W (.del a i) s tr₁ (.base .idle))
+  | i, s, [], _, _, _ =>
+    ⟨false, [], [], [], rfl, .stop, .inl ⟨rfl, rfl⟩, fun _ _ => by rw [List.take_nil, List.take_nil]; exact .done _ _ _,
+      fun h => nomatch h⟩
+  | i, s, ⟨false, c, p, s₁⟩ :: tr, W, h, ⟨r, hr⟩ => by
+    obtain ⟨φₘ, hh, hrest⟩ := (GRunS.SeqOn.append_iff (tr₁ := [⟨false, c, p, s₁⟩]) (tr₂ := tr)).mp h
+    obtain ⟨hst, hrf, e, i₁, hc, happ, hr₁, rest₀⟩ := SeqRD.delCursor hh hr
+    cases rest₀
+    obtain ⟨d, tr₁, tr₂, sp, htr, hw, hend, hpre, hdone⟩ := SeqRD.walk hrest ⟨r, hr₁⟩
+    refine ⟨d, ⟨false, c, p, s₁⟩ :: tr₁, tr₂, .env e i₁ :: sp, by rw [htr]; rfl,
+      .env ⟨_, hst⟩ hrf happ hc hw, hend, fun k hk => ?_, fun hd =>
+        (GRunS.SeqOn.append_iff (tr₁ := [⟨false, c, p, s₁⟩])).mpr ⟨_, hh, hdone hd⟩⟩
+    cases k with
+    | zero => exact .done _ _ _
+    | succ k =>
+      have := hpre k fun e he => hk e (List.mem_cons_of_mem _ he)
+      exact (GRunS.SeqOn.append_iff (tr₁ := [⟨false, c, p, s₁⟩])).mpr ⟨_, hh, this⟩
+  | i, s, ⟨true, c, p, s₁⟩ :: tr, W, h, ⟨r, hr⟩ => by
+    obtain ⟨φₘ, hh, hrest⟩ := (GRunS.SeqOn.append_iff (tr₁ := [⟨true, c, p, s₁⟩]) (tr₂ := tr)).mp h
+    rcases SeqRD.ownFrame hh with ⟨act, hl, rest₀⟩ | ⟨hfin, rest₀⟩
+    · cases rest₀
+      obtain ⟨r', hr', hdl, -⟩ := hl.effect
+      have hlt : i < s.g.dels.length := (List.getElem?_eq_some_iff.mp hr').1
+      obtain ⟨d, tr₁, tr₂, sp, htr, hw, hend, hpre, hdone⟩ :=
+        SeqRD.walk hrest ⟨_, by show s₁.g.dels[i]? = _; rw [hdl, List.getElem?_set_self hlt]⟩
+      refine ⟨d, ⟨true, c, p, s₁⟩ :: tr₁, tr₂, .loop i act :: sp, by rw [htr]; rfl,
+        .loop hl hw, hend, fun k hk => ?_, fun hd =>
+          (GRunS.SeqOn.append_iff (tr₁ := [⟨true, c, p, s₁⟩])).mpr ⟨_, hh, hdone hd⟩⟩
+      cases k with
+      | zero => exact .done _ _ _
+      | succ k =>
+        have := hpre k fun e he => hk e (List.mem_cons_of_mem _ he)
+        exact (GRunS.SeqOn.append_iff (tr₁ := [⟨true, c, p, s₁⟩])).mpr ⟨_, hh, this⟩
+    · cases rest₀
+      refine ⟨true, [⟨true, c, p, s₁⟩], tr, [.finish i], rfl, .finish hfin, .inr ⟨rfl, _, hrest⟩,
+        fun k hk => ?_, fun _ => hh⟩
+      cases k with
+      | zero => exact .done _ _ _
+      | succ k => simp [DelEdge.isFinish] at hk
+
 /-- **The call's run is the spine's fold** (not trusted): at every cut of a
 walk before its exit, the run at the cursor the spine gives is the run the
 spine's labels make from the first run. -/
@@ -537,13 +569,14 @@ theorem DelWalk.erase_eq {d d' : Bool} {i i' : Nat} {s : RunState} {tr : List Ru
 the active slot, with no record open, or a landing (`commit`, `finalMT`) at
 the active slot, with the record open by its thread on its child; a free of
 the active source with no record open; a pop of the worklist's head with no
-source active. A start or an exit is no loop label: it meets no guard. -/
+source active and no record open. A start or an exit is no loop label: it
+meets no guard. -/
 def DelAct.Guard : DelAct → DelRun → Prop
   | .plainLive _ _ a k _, r | .finalST _ _ a k _, r | .skip _ _ a k _ _, r
   | .check _ _ a k _ _, r => r.active = some (a, k) ∧ r.rel = none
   | .commit _ t a k w, r | .finalMT _ t a k w, r => r.active = some (a, k) ∧ r.rel = some (t, w)
   | .free _ _ a, r => (∃ k, r.active = some (a, k)) ∧ r.rel = none
-  | .pop _ _ t, r => r.active = none ∧ r.todo.head? = some t
+  | .pop _ _ t, r => r.active = none ∧ r.rel = none ∧ r.todo.head? = some t
   | .start .., _ | .finish .., _ => False
 
 /-- A loop step's label meets its guard at the run it acts on. -/
@@ -558,8 +591,8 @@ theorem DelStepAt.guard {act : DelAct} {c : Nat → Nat} {s s₁ : GState} {r : 
     simp only [DelAct.idx] at hr; rw [hr] at hr'; cases hr'; exact ⟨ha, hrel⟩
   | free hr' ha hrel =>
     simp only [DelAct.idx] at hr; rw [hr] at hr'; cases hr'; exact ⟨⟨_, ha⟩, hrel⟩
-  | pop hr' ha _ ht =>
-    simp only [DelAct.idx] at hr; rw [hr] at hr'; cases hr'; exact ⟨ha, by rw [ht]; rfl⟩
+  | pop hr' ha hrel ht =>
+    simp only [DelAct.idx] at hr; rw [hr] at hr'; cases hr'; exact ⟨ha, hrel, by rw [ht]; rfl⟩
 
 /-- A label sequence whose every label meets its guard at the run the labels
 before it make. -/
@@ -652,7 +685,7 @@ theorem Guarded.claims_perm {r : DelRun} {l : List DelAct} (h : Guarded r l) :
     all_goals first
       | exact ih
       | exact (List.perm_middle.symm.trans ih)
-      | (obtain ⟨-, ht⟩ := hg
+      | (obtain ⟨-, -, ht⟩ := hg
          cases hrt : r.todo with
          | nil => rw [hrt] at ht; cases ht
          | cons t' rest =>
@@ -1090,10 +1123,13 @@ theorem DelWalk.free_lifetimes_ne {d : Bool} {i : Nat} {s : RunState} {tr : List
 
 /-! ## Counts: the call's own count moves, exactly -/
 
-/-- The count a loop label moves at `x`: `+ 1` at a `commit` of `x` (the
-landing after a passed test, at the count it lands on), `- 1` at a
-`plainLive` of `x`; nothing at `skip`, `check`, `finalMT` (a final claim
-at `-1` writes the link, not the count), `finalST`, `pop` and `free`. -/
+/-- The change a loop label makes to the model's count at `x`: `+ 1` at a
+`commit` of `x` (the landing after a passed test, at the count it lands
+on), `- 1` at a `plainLive` of `x`; nothing at `skip`, `check`, `finalMT`,
+`finalST`, `pop` and `free`. This is the abstract heap count's change, not
+a statement about the bytes: at `finalMT` the runtime's add writes `0` to
+`m_rc` before the worklist's link overwrites the header, while the model's
+count is kept. -/
 def DelAct.rcDelta : DelAct → Nat → Int
   | .commit _ _ _ _ w, x => if x = w then 1 else 0
   | .plainLive _ _ _ _ w, x => if x = w then -1 else 0
@@ -1592,6 +1628,42 @@ theorem DelWalk.count_bytes {d : Bool} {i : Nat} {s : RunState} {tr : List RunSt
     BytesAt (cutAt s tr m).g.rd w (rcBytes (rcAt s tr w m)) :=
   ((h.loop_at hm).count_word hw).rcOf_bytes
 
+/-- The child and count a label's test observed: each `skip`'s and `check`'s. -/
+def DelAct.observed? : DelAct → Option (Nat × Int)
+  | .skip _ _ _ _ w rc | .check _ _ _ _ w rc => some (w, rc)
+  | _ => none
+
+theorem DelAct.observed?_eraseIdx (act : DelAct) : act.eraseIdx.observed? = act.observed? := by
+  cases act <;> rfl
+
+/-- A test's observed count is the child's count at its pre-state. -/
+theorem OwnDelLoop.observed {i : Nat} {act : DelAct} {s s₁ : RunState} {w : Nat} {rc : Int}
+    (h : OwnDelLoop A tid i act s s₁) (hw : act.observed? = some (w, rc)) :
+    s.g.V.heap.rcOf w = rc := by
+  cases h with
+  | step _ _ _ d _ =>
+    generalize (fun _ : Nat => (0 : Nat)) = c₀ at d
+    cases d <;> simp only [DelAct.observed?, reduceCtorEq, Option.some.injEq, Prod.mk.injEq] at hw
+    all_goals
+      obtain ⟨rfl, rfl⟩ := hw
+      obtain ⟨ow, how, hrc⟩ := (by assumption : DelChildObs _ _ _)
+      simp only [LeanHeap.rcOf, how, hrc, Option.map_some, Option.getD_some]
+
+/-- **Each test's observed count is the count at its cut** (not trusted): at
+a loop edge `m` of a walk whose label is a test (`skip`, `check`) of `w`
+having observed `rc`, `rcAt … w m = rc`. -/
+theorem DelWalk.observed_at {d : Bool} {i : Nat} {s : RunState} {tr : List RunStep}
+    {sp : List DelEdge} (h : DelWalk A Ψ Q P tid hf d i s tr sp) {m j w : Nat} {rc : Int}
+    {act : DelAct} (hm : sp[m]? = some (.loop j act)) (hw : act.observed? = some (w, rc)) :
+    rcAt s tr w m = rc :=
+  (h.loop_at hm).observed hw
+
+/-- The count word's count is in the 32-bit range, so its bytes determine it. -/
+theorem CountWordAt.rcOf_range {V : AllocView} {rd : ByteReader} {c : Nat}
+    (h : CountWordAt A V rd c) : RcRange (V.heap.rcOf c) := by
+  obtain ⟨o, ho, -, hr, -, -⟩ := h
+  simpa [LeanHeap.rcOf, ho] using hr
+
 /-- The global invariant's reading of a multi-threaded count: its magnitude. -/
 theorem rawCount_some_neg {rc : Int} {n : Nat} (h : rc < 0) (hn : rawCount rc = some n) :
     (n : Int) = -rc := by
@@ -1655,8 +1727,9 @@ clause in terms of the erased spine and the cuts alone:
   exit these hold with no node left);
 - `freeOnce`: a free's lifetime is no later charge's at its address;
 - `freeStale`: each free removed one stale row per scanned slot;
-- `countWord`, `counts`, `ledger`: each count a label
-  reads is the `m_rc` word's bytes at its cut; from any earlier cut, the
+- `countWord`, `observed`, `counts`, `ledger`: each count a label
+  reads is in the 32-bit range and is the `m_rc` word's bytes at its cut;
+  each test's observed count is the count at its cut; from any earlier cut, the
   count of a present object and the ledger count of any row changed by the
   edges' charges, the own ones exact (`AccountAt.counts_raw`: the same in
   the global invariant's reading of a multi-threaded count; `counts_raw_pos`,
@@ -1705,7 +1778,10 @@ structure AccountAt (s : RunState) (tr : List RunStep) (a : Nat) (es : List DelE
     ∃ o : Obj, (cutAt s tr m).g.V.heap a' = some o ∧
       (runOf ⟨some (a, 0), [], none⟩ (es.take m)).active = some (a', (delRefs o.2).length)
   countWord : ∀ (m j w : Nat) (act : DelAct), m < k → es[m]? = some (DelEdge.loop j act) →
-    act.reads? = some w → BytesAt (cutAt s tr m).g.rd w (rcBytes (rcAt s tr w m))
+    act.reads? = some w →
+      RcRange (rcAt s tr w m) ∧ BytesAt (cutAt s tr m).g.rd w (rcBytes (rcAt s tr w m))
+  observed : ∀ (m j w : Nat) (rc : Int) (act : DelAct), m < k →
+    es[m]? = some (DelEdge.loop j act) → act.observed? = some (w, rc) → rcAt s tr w m = rc
   counts : ∀ m ≤ k, ∀ x : Nat, (∀ n, m ≤ n → n ≤ k → ((cutAt s tr n).g.V.heap x).isSome) →
     rcAt s tr x k - rcAt s tr x m = ((List.range' m (k - m)).map (edgeDelta s tr es x)).sum
   ledger : ∀ m ≤ k, ∀ y : InFlight,
@@ -1765,7 +1841,7 @@ theorem DelWalk.account {d : Bool} {i a : Nat} {s : RunState} {tr : List RunStep
     { run := ?_, drained := hdr, guarded := hgE, order := ?_, claims := ?_,
       paired := hgE.paired_of_none rfl, slots := ?_, nodes := ?_, activePin := ?_,
       queuedPin := ?_, body := ?_, lifetime := ?_, freeOnce := ?_, freeStale := ?_,
-      freeFull := ?_, countWord := ?_, counts := ?_, ledger := ?_ }
+      freeFull := ?_, countWord := ?_, observed := ?_, counts := ?_, ledger := ?_ }
   · intro hfE
     refine ⟨_, hrun (fun e he => ?_) k (Nat.le_refl _)⟩
     have := hfE e.erase (by rw [etake]; exact List.mem_map_of_mem he)
@@ -1848,7 +1924,21 @@ theorem DelWalk.account {d : Bool} {i a : Nat} {s : RunState} {tr : List RunStep
         simp only [Option.map_some, Option.some.injEq, DelEdge.erase, DelEdge.loop.injEq] at hm
         obtain ⟨-, rfl⟩ := hm
         rw [DelAct.reads?_eraseIdx] at hw
-        exact h.count_bytes e hw
+        exact ⟨((h.loop_at e).count_word hw).rcOf_range, h.count_bytes e hw⟩
+      | finish => simp [DelEdge.erase] at hm
+      | env => simp [DelEdge.erase] at hm
+  · intro m j w rc act _ hm hw
+    rw [List.getElem?_map] at hm
+    cases e : sp[m]? with
+    | none => rw [e] at hm; cases hm
+    | some x =>
+      rw [e] at hm
+      cases x with
+      | loop j' act' =>
+        simp only [Option.map_some, Option.some.injEq, DelEdge.erase, DelEdge.loop.injEq] at hm
+        obtain ⟨-, rfl⟩ := hm
+        rw [DelAct.observed?_eraseIdx] at hw
+        exact h.observed_at e hw
       | finish => simp [DelEdge.erase] at hm
       | env => simp [DelEdge.erase] at hm
   · intro m hm x hp
@@ -1929,13 +2019,18 @@ invariant at `s`. Then:
 - there is a spine (`DelWalk`): the trace after the start is a walk over its
   prefix with that spine, either the whole of it without reaching the exit,
   or ending at the exit, the rest a `SeqRD` trace from `idle`;
-- the cut invariant holds at every cut of the walk;
+- the cut invariant holds at every cut of the walk: before the exit at the
+  phase `del a` at the spine's cursor, the writer index and exemptions
+  those of the trace from `s` to that cut (so `PhaseFacts` there gives the
+  record and the run's publicity and bytes at the cursor), and at the exit
+  at `idle`;
 - the account (`AccountAt`) holds at every cut of the walk, the exit's
   included, over the erased spine;
 - at the exit, the frees are the root then each activated source, in order,
   and the claims are, up to order, the activations: none is left pending.
 
 The account's clauses come from:
+the cut invariant at the spine's phase (`SeqRD.walk`'s prefixes, `SeqRD.phase`);
 the run at every cut before the exit (`DelWalk.run_at`) and the drained run
 after it (`DelWalk.finish_run`); the label guards (`DelWalk.guarded`), with
 each landing after its check (`Guarded.paired_of_none`) and the discharged
@@ -1946,7 +2041,8 @@ undischarged slot's target present, off `D` and of one lifetime throughout
 (`DelWalk.slot_lifetime`); no lifetime freed twice
 (`DelWalk.free_lifetimes_ne`); the counts and the ledger over any interval
 (`DelWalk.rc_interval`, `DelWalk.ledger_interval`, `OwnDelLoop.free_stale`),
-each read count the `m_rc` word (`DelWalk.count_bytes`);
+each read count the `m_rc` word (`DelWalk.count_bytes`) and each test's
+observed count the count (`DelWalk.observed_at`);
 and the spine is unique once its indices are erased (`DelWalk.erase_eq`). -/
 theorem SeqRD.window_acct {W : List Nat} {a : Nat} {rcT : Int} {temp : Bool} {s s₁ : RunState}
     {c p : Nat → Nat} {tr : List RunStep} {φₑ : PhaseRD}
@@ -1970,6 +2066,13 @@ theorem SeqRD.window_acct {W : List Nat} {a : Nat} {rcT : Int} {temp : Bool} {s 
         ((d = false ∧ tr₂ = []) ∨
           (d = true ∧ ∃ W', SeqRD A Ψ Q₀ Q P tid hf W' (.base .idle) (RunStep.last s₁ tr₁) tr₂ φₑ)) ∧
         (∀ k ≤ tr₁.length, ∃ E W φ, PhaseCut A Q P tid hf E W φ (cutAt s₁ tr₁ k)) ∧
+        (∀ k, (∀ e ∈ sp.take k, e.isFinish = false) →
+          PhaseCut A Q P tid hf (Ex (⟨true, c, p, s₁⟩ :: tr₁.take k))
+            (GRunS.endW W s (⟨true, c, p, s₁⟩ :: tr₁.take k)) (.del a (cursorOf 0 (sp.take k)))
+            (cutAt s₁ tr₁ k)) ∧
+        (d = true →
+          PhaseCut A Q P tid hf (Ex (⟨true, c, p, s₁⟩ :: tr₁)) (GRunS.endW W s (⟨true, c, p, s₁⟩ :: tr₁))
+            (.base .idle) (RunStep.last s₁ tr₁)) ∧
         (∀ k ≤ tr₁.length, AccountAt s₁ tr₁ a (sp.map DelEdge.erase) k) ∧
         (d = true →
           (spineActs (sp.map DelEdge.erase)).filterMap DelAct.freeOf? =
@@ -1990,7 +2093,23 @@ theorem SeqRD.window_acct {W : List Nat} {a : Nat} {rcT : Int} {temp : Bool} {s 
     rw [hst.frameAt.1]; rfl
   have hF : SeqRD A Ψ Q₀ Q P tid hf W (.base (.rel a rcT temp)) s (⟨true, c, p, s₁⟩ :: tr) φₑ :=
     GRunS.SeqOn.append_iff (tr₁ := [⟨true, c, p, s₁⟩]) |>.mpr ⟨_, h₀, h₁⟩
-  obtain ⟨d, tr₁, tr₂, sp, htr, hw, hend⟩ := SeqRD.walk h₁ ⟨_, hr₀⟩
+  obtain ⟨d, tr₁, tr₂, sp, htr, hw, hend, hpre, hdone⟩ := SeqRD.walk h₁ ⟨_, hr₀⟩
+  have hph : ∀ (l l' : List RunStep) (φ' : PhaseRD), tr = l ++ l' →
+      SeqRD A Ψ Q₀ Q P tid hf (GRunS.endW W s [⟨true, c, p, s₁⟩]) (.del a 0) s₁ l φ' →
+      PhaseCut A Q P tid hf (Ex (⟨true, c, p, s₁⟩ :: l)) (GRunS.endW W s (⟨true, c, p, s₁⟩ :: l)) φ'
+        (RunStep.last s₁ l) := by
+    intro l l' φ' hl hs
+    have hFl : SeqRD A Ψ Q₀ Q P tid hf W (.base (.rel a rcT temp)) s (⟨true, c, p, s₁⟩ :: l) φ' :=
+      GRunS.SeqOn.append_iff (tr₁ := [⟨true, c, p, s₁⟩]) |>.mpr ⟨_, h₀, hs⟩
+    have ext : ∀ {pre post : List RunStep} {x : RunStep},
+        (⟨true, c, p, s₁⟩ :: l : List RunStep) = pre ++ x :: post →
+        (⟨true, c, p, s₁⟩ :: tr : List RunStep) = pre ++ x :: (post ++ l') := by
+      intro pre post x e
+      rw [hl, ← List.cons_append, e, List.append_assoc, List.cons_append]
+    exact SeqRD.phase hFl hQ₀ hM Ex
+      (fun pre post c' p' u₁ ψ ψ₁ e => hbase pre (post ++ l') c' p' u₁ ψ ψ₁ (ext e))
+      (fun pre post c' p' u₁ e => hdel pre (post ++ l') c' p' u₁ (ext e))
+      (fun pre post c' p' u₁ e => henv pre (post ++ l') c' p' u₁ (ext e)) hcut
   have hcAll : ∀ k ≤ tr₁.length, ∃ E W φ, PhaseCut A Q P tid hf E W φ (cutAt s₁ tr₁ k) := by
     intro k _
     have eF : (⟨true, c, p, s₁⟩ :: tr : List RunStep) =
@@ -2004,6 +2123,9 @@ theorem SeqRD.window_acct {W : List Nat} {a : Nat} {rcT : Int} {temp : Bool} {s 
     obtain ⟨φₘ, -, hc⟩ := SeqRD.phase_cut hF' hQ₀ hM Ex hb hd he hcut
     exact ⟨_, _, _, hc⟩
   refine ⟨hst, hr₀, d, tr₁, tr₂, sp, htr, hw, hend, hcAll,
+    fun k hk => hph (tr₁.take k) (tr₁.drop k ++ tr₂) _
+      (by rw [htr, ← List.append_assoc, List.take_append_drop]) (hpre k hk),
+    fun hd => hph tr₁ tr₂ _ htr (hdone hd),
     fun k hk => hw.account hr₀ hcAll k hk, fun hd => ?_⟩
   subst hd
   rw [spineActs_erase, filterMap_activates_eraseIdx, filterMap_freeOf_eraseIdx,

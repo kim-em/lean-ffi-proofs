@@ -24,14 +24,17 @@ import LeanObjectModelTests.DelPhase
   holds over both erased spines at every cut, the exit's included.
 - **A free, then a reuse of the address** (`address_reused`,
   `address_statement_fails`, `lifetime_statement`, `free_charged`,
-  `lifetimes_two`): from the same cut, the call frees `Y` at `0x40`;
-  another thread allocates the block at `0x40` (`AllocStep.alloc`) and
-  adopts it as a fresh box `Y'` (`AllocStep.adopt`); the call exits. `Y'`
+  `lifetimes_two`, `account_reuse`): from the same cut, the call frees `Y` at `0x40`;
+  another thread allocates the block at `0x40` (`AllocStep.alloc`),
+  initializes its count word and adopts it as a fresh box `Y'`
+  (`AllocStep.adopt`); the call exits. `Y'`
   is in the final heap at `Y`'s address, so "no address the call frees is
   in the final heap" fails, while "no lifetime the call frees is live at
   the final cut" holds: the free is charged to `⟨0x40, 0⟩`, `Y'`'s lifetime
-  is `⟨0x40, 3⟩`. (The allocator steps leave the bytes: the model's
-  allocation may, and the account reads heap presence alone.)
+  is `⟨0x40, 4⟩`. Between the allocation and the adoption the other thread
+  initializes the count word to `1` (`AllocStep.init`). Through
+  `SeqRD.window_acct` from the open release (`account_reuse`), the account
+  holds at the exit cut and its `freeOnce` separates the two lifetimes.
 - **A retirement is a death** (`retire_death`): from the same cut, after
   the call's free of `Y`, another thread retires `Z` (`AllocStep.retire`),
   an `OtherStepT` step the walk admits (`walkK`); `Z`'s lifetime
@@ -326,7 +329,7 @@ finish), and at the exit it is drained. -/
 theorem account_three {rd : ByteReader} (hV : V₀.WF A rd) :
     ∀ k ≤ 5, AccountAt (σ₄ rd) (trThree rd) 0x40 (spErase0.map DelEdge.erase) k ∧
       AccountAt (σ₄ rd) (trThree rd) 0x40 (spErase2.map DelEdge.erase) k := by
-  obtain ⟨-, hr, d, tr₁, tr₂, sp, etr, hw, hend, -, hacc, -⟩ :=
+  obtain ⟨-, hr, d, tr₁, tr₂, sp, etr, hw, hend, -, -, -, hacc, -⟩ :=
     SeqRD.window_acct (Ψ := []) (Q₀ := fun _ => False) (Q := fun _ => False) (P := fun _ => False)
       (W := []) (seqY₀ rd hV) (seqY₁ rd hV) (fun _ h => h) (fun _ h => h.elim) (fun _ => [])
       (fun pre post c' p' u₁ _ _ e _ => ob_trY rd pre post c' p' u₁ e)
@@ -433,14 +436,22 @@ def ρ₁ (rd : ByteReader) : RunState :=
   ⟨⟨W₁, setRcBytes rd 0, held₄, [], [], [e, e], [(0x40, 16)], [], [], []⟩, mine₁,
     fun _ => False, fun _ => False, none⟩
 
+/-- The bytes after the header's initialization: `Y'`'s count word `1`. -/
+def rdY (rd : ByteReader) : ByteReader := setRcBytes (setRcBytes rd 0) 1
+
+/-- After the initialization of the block's count word. -/
+def ρᵢ (rd : ByteReader) : RunState :=
+  ⟨⟨W₁, rdY rd, held₄, [], [], [e, e], [(0x40, 16)], [], [], []⟩, mine₁,
+    fun _ => False, fun _ => False, none⟩
+
 /-- After the adoption: `Y'` at `0x40`. -/
 def ρ₂ (rd : ByteReader) : RunState :=
-  ⟨⟨W₂, setRcBytes rd 0, held₅, [], [], [e, e], [], [], [], []⟩, mine₁,
+  ⟨⟨W₂, rdY rd, held₅, [], [], [e, e], [], [], [], []⟩, mine₁,
     fun _ => False, fun _ => False, none⟩
 
 /-- After the call's exit at its run `0`. -/
 def ρ₃ (rd : ByteReader) : RunState :=
-  ⟨⟨W₂, setRcBytes rd 0, held₅, [], [], [e], [], [], [], []⟩, mine₁,
+  ⟨⟨W₂, rdY rd, held₅, [], [], [e], [], [], [], []⟩, mine₁,
     fun _ => False, fun _ => False, none⟩
 
 theorem apart₂ : V₂.Apart 0x40 16 := by
@@ -455,9 +466,14 @@ theorem allocR (rd : ByteReader) : AllocStep A (fun _ => 0) (fun _ => 0) (σ₅ 
   .alloc (p := 0x40) (n := 16) (by decide) (by decide) apart₂ rfl (fun _ _ => rfl) rfl rfl rfl rfl
     rfl rfl (show 0x40 < 2 ^ 48 by decide) (by decide)
 
+/-- **It initializes the block's count word to `1`** (`AllocStep.init`). -/
+theorem initR (rd : ByteReader) : AllocStep A (fun _ => 0) (fun _ => 0) (ρ₁ rd).g (ρᵢ rd).g :=
+  .init (p := 0x40) (n := 16) (q := 0x40) (m := 4) (by decide) (by decide) (Nat.le_refl _)
+    (by decide) rfl (setRcBytes_writes _ 1) rfl rfl rfl rfl rfl rfl
+
 /-- **And adopts it as `Y'`** (`AllocStep.adopt`). -/
 theorem adoptR (rd : ByteReader) (hV : V₀.WF A rd) :
-    AllocStep A (fun q => Y'.2.refs.count q) (single 0x40) (ρ₁ rd).g (ρ₂ rd).g :=
+    AllocStep A (fun q => Y'.2.refs.count q) (single 0x40) (ρᵢ rd).g (ρ₂ rd).g :=
   .adopt (p := 0x40) (o := Y') (show (0x40, Y'.extent) ∈ [(0x40, 16)] by decide)
     (show (0x40, Y'.extent) ∈ W₁.pending by decide) rfl
     (hV.1.objAt (show V₀.heap 0x80 = some Y' from rfl)).2.1 rfl
@@ -477,10 +493,26 @@ theorem envAlloc (rd : ByteReader) :
       · exact absurd h (Nat.lt_irrefl 0))
     fun _ _ h => .inl h
 
+/-- The initialization, an `OtherStepT` step: its bytes are in the block,
+at no object. -/
+theorem envInit (rd : ByteReader) :
+    OtherStepT A Ψ Q P tid cw (fun _ => 0) (fun _ => 0) (fun _ => 0) (ρ₁ rd) (ρᵢ rd) :=
+  envTA (.alloc (initR rd) rfl rfl) rfl rfl rfl rfl rfl rfl rfl mine₁_zero (fun _ => Nat.zero_le _)
+    (fun _ h => h) (fun _ h => h) rfl rfl
+    (fun x h => by
+      refine .inl ?_
+      rcases h with (h | hb) | h
+      · exact absurd rfl h
+      · have hx := GState.ByteChanged.eq_of_writes (y := 0x40) (setRcBytes_writes _ 1)
+          (fun z o hz _ => (apart₂.1 z o hz).imp (fun h => by omega) id) hb
+        subst hx; rfl
+      · exact absurd h (Nat.lt_irrefl 0))
+    fun _ _ h => .inl h
+
 /-- The adoption, an `OtherStepT` step: it adds `Y'` at the address `Y`
 left, and produces its reference. -/
 theorem envAdopt (rd : ByteReader) (hV : V₀.WF A rd) :
-    OtherStepT A Ψ Q P tid cw (fun _ => 0) (fun q => Y'.2.refs.count q) (single 0x40) (ρ₁ rd) (ρ₂ rd) :=
+    OtherStepT A Ψ Q P tid cw (fun _ => 0) (fun q => Y'.2.refs.count q) (single 0x40) (ρᵢ rd) (ρ₂ rd) :=
   envTA (.alloc (adoptR rd hV) rfl rfl) rfl rfl rfl rfl rfl rfl rfl mine₁_zero
     (fun q => by simp [Y', LeanObjectModelTests.RelySteps.box, ObjBody.refs, ObjBody.fields])
     (fun _ h => h) (fun _ h => h) rfl rfl
@@ -490,7 +522,7 @@ theorem envAdopt (rd : ByteReader) (hV : V₀.WF A rd) :
       · subst hx; rfl
       · exfalso
         rcases h with (h | ⟨o, -, hb⟩) | h
-        · exact h (by simp [ρ₁, ρ₂, W₂, AllocView.publish, hx])
+        · exact h (by simp [ρᵢ, ρ₂, W₂, AllocView.publish, hx])
         · exact hb fun _ _ _ => rfl
         · simp [single, hx] at h)
     fun x o' h => by
@@ -499,20 +531,23 @@ theorem envAdopt (rd : ByteReader) (hV : V₀.WF A rd) :
         refine .inr ⟨rfl, ?_⟩
         have : o' = Y' := by simpa [ρ₂, W₂, AllocView.publish] using h.symm
         subst this; decide
-      · exact .inl (by simpa [ρ₁, ρ₂, W₂, AllocView.publish, hx] using h)
+      · exact .inl (by simpa [ρᵢ, ρ₂, W₂, AllocView.publish, hx] using h)
 
 /-- The call's exit at its run `0`. -/
 theorem finR (rd : ByteReader) : OwnDelFinish A tid 0 (ρ₂ rd) (ρ₃ rd) :=
   .finish (.finish rfl rfl rfl rfl rfl rfl rfl rfl) ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- The trace from the cut after the call's start: its free of `Y`, the
-other thread's allocation and adoption at `0x40`, the call's exit. -/
+other thread's allocation, header initialization and adoption at `0x40`,
+the call's exit. -/
 def trR (rd : ByteReader) : List RunStep :=
   [⟨true, fun _ => 0, fun _ => 0, σ₅ rd⟩, ⟨false, fun _ => 0, fun _ => 0, ρ₁ rd⟩,
+    ⟨false, fun _ => 0, fun _ => 0, ρᵢ rd⟩,
     ⟨false, fun q => Y'.2.refs.count q, single 0x40, ρ₂ rd⟩, ⟨true, fun _ => 0, fun _ => 0, ρ₃ rd⟩]
 
 /-- Its spine: the allocator steps leave the list. -/
-def spR : List DelEdge := [.loop 0 (.free 0 tid 0x40), .env .keep 0, .env .keep 0, .finish 0]
+def spR : List DelEdge :=
+  [.loop 0 (.free 0 tid 0x40), .env .keep 0, .env .keep 0, .env .keep 0, .finish 0]
 
 /-- **The walk.** -/
 theorem walkR (rd : ByteReader) (hV : V₀.WF A rd) :
@@ -520,8 +555,10 @@ theorem walkR (rd : ByteReader) (hV : V₀.WF A rd) :
   .loop (freeY rd hV) <|
   .env ⟨_, envAlloc (cw := fun _ => False) rd⟩
     (rf _ _ rfl rfl rfl rfl (by simp [σ₅, e]) (by simp [ρ₁, e])) rfl rfl <|
+  .env ⟨_, envInit (cw := fun _ => False) rd⟩
+    (rf _ _ rfl rfl rfl rfl (by simp [ρ₁, e]) (by simp [ρᵢ, e])) rfl rfl <|
   .env ⟨_, envAdopt (cw := fun _ => False) rd hV⟩
-    (rf _ _ rfl rfl rfl rfl (by simp [ρ₁, e]) (by simp [ρ₂, e])) rfl rfl <|
+    (rf _ _ rfl rfl rfl rfl (by simp [ρᵢ, e]) (by simp [ρ₂, e])) rfl rfl <|
   .finish (finR rd)
 
 /-- **The address is reused**: absent after the call's free of `Y`, and
@@ -553,11 +590,11 @@ theorem lifetime_statement (rd : ByteReader) (hV : V₀.WF A rd) :
 
 /-- **Two lifetimes at one address**: `Y`'s, present from the trace's
 first cut, the one the call's free is charged to, and `Y'`'s, born at
-cut `3`. -/
+cut `4`. -/
 theorem lifetimes_two (rd : ByteReader) :
     lifetimeAt (σ₄ rd) (trR rd) 0x40 0 = some ⟨0x40, 0⟩ ∧
-      lifetimeAt (σ₄ rd) (trR rd) 0x40 3 = some ⟨0x40, 3⟩ ∧
-      lifetimeAt (σ₄ rd) (trR rd) 0x40 4 = some ⟨0x40, 3⟩ :=
+      lifetimeAt (σ₄ rd) (trR rd) 0x40 4 = some ⟨0x40, 4⟩ ∧
+      lifetimeAt (σ₄ rd) (trR rd) 0x40 5 = some ⟨0x40, 4⟩ :=
   ⟨rfl, rfl, rfl⟩
 
 /-- **Nothing the call frees is charged to `Y'`**: the one free on the
@@ -566,15 +603,112 @@ theorem free_charged (rd : ByteReader) :
     ∀ m j i₁ t a' : Nat, spR[m]? = some (DelEdge.loop j (.free i₁ t a')) →
       lifetimeAt (σ₄ rd) (trR rd) a' m = some ⟨0x40, 0⟩ := by
   intro m j i₁ t a' hm
-  rcases m with _ | _ | _ | _ | m <;> simp [spR] at hm
+  rcases m with _ | _ | _ | _ | _ | m <;> simp [spR] at hm
   obtain ⟨-, -, -, rfl⟩ := hm; rfl
 
 /-- At the reuse: `Y'`'s lifetime is not `Y`'s, though the address is. -/
 theorem reuse_ne (rd : ByteReader) :
-    lifetimeAt (σ₄ rd) (trR rd) 0x40 0 ≠ lifetimeAt (σ₄ rd) (trR rd) 0x40 3 := by
+    lifetimeAt (σ₄ rd) (trR rd) 0x40 0 ≠ lifetimeAt (σ₄ rd) (trR rd) 0x40 4 := by
   rw [(lifetimes_two rd).1, (lifetimes_two rd).2.1]; decide
 
 end Reuse
+
+/-! ## The reuse, under the cut invariant -/
+
+section ReuseCut
+
+open LeanObjectModelTests.DelPhaseEntry (cutE₃)
+
+variable {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop}
+
+/-- **The reuse trace after the start** (`SeqRD`): the call's free, the other
+thread's allocation, initialization and adoption (each a `keep`), the call's
+exit. -/
+theorem seqR₁ (rd : ByteReader) (hV : V₀.WF A rd) :
+    SeqRD A Ψ Q₀ Q P tid (fun _ => 0) (GRunS.endW [] (σ₃ rd) [stY rd]) (.del 0x40 0) (σ₄ rd)
+      (trR rd) (.base .idle) :=
+  .own (.inr (.inr (.inl ⟨0x40, 0, _, rfl, rfl, rfl, rfl, freeY rd hV⟩)))
+    (fun _ h => by simp [σ₄] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ₄] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ₄] at hw) <|
+  .env (envAlloc rd) (.inr ⟨.keep, 0x40, 0, 0, rfl, rfl,
+      rf _ _ rfl rfl rfl rfl (by simp [σ₅, e]) (by simp [ρ₁, e]), rfl, rfl⟩) <|
+  .env (envInit rd) (.inr ⟨.keep, 0x40, 0, 0, rfl, rfl,
+      rf _ _ rfl rfl rfl rfl (by simp [ρ₁, e]) (by simp [ρᵢ, e]), rfl, rfl⟩) <|
+  .env (envAdopt rd hV) (.inr ⟨.keep, 0x40, 0, 0, rfl, rfl,
+      rf _ _ rfl rfl rfl rfl (by simp [ρᵢ, e]) (by simp [ρ₂, e]), rfl, rfl⟩) <|
+  .own (.inr (.inr (.inr ⟨0x40, 0, rfl, rfl, rfl, rfl, finR rd⟩)))
+    (fun _ h => by simp [ρ₂] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, ρ₂] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, ρ₂] at hw) (.done _ _ _)
+
+/-- The whole reuse trace from the open release. -/
+def trYR (rd : ByteReader) : List RunStep := stY rd :: trR rd
+
+/-- At each of the call's steps no address gains an object (the adoption is
+the other thread's). -/
+theorem own_monoR (rd : ByteReader) {c p : Nat → Nat} {u₁ : RunState} :
+    ∀ k, (trYR rd)[k]? = some ⟨true, c, p, u₁⟩ → ∀ b,
+      (cutAt (σ₃ rd) (trYR rd) k).g.V.heap b = none →
+      (cutAt (σ₃ rd) (trYR rd) (k + 1)).g.V.heap b = none
+  | 0, _, _, h => h
+  | 1, _, b, h => freeObj_mono V₁ 0x40 b h
+  | 2, hk, _, _ | 3, hk, _, _ | 4, hk, _, _ => by simp [trYR, trR] at hk
+  | 5, _, _, h => h
+  | _ + 6, hk, _, _ => by simp [trYR, trR] at hk
+
+/-- No writer is in flight along it. -/
+theorem cut_nowriterR (rd : ByteReader) :
+    ∀ u ∈ σ₃ rd :: (trYR rd).map RunStep.post, ∀ w, PendingOp.writer w ∉ u.g.pend := by
+  intro u hu w
+  simp only [trYR, stY, trR, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
+    or_false] at hu
+  rcases hu with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [σ₃, σ₄, σ₅, ρ₁, ρᵢ, ρ₂, ρ₃]
+
+/-- **The layout obligations at each of the call's steps** (`OwnLayOb`). -/
+theorem ob_trYR (rd : ByteReader) :
+    ∀ pre post c p u₁, trYR rd = pre ++ ⟨true, c, p, u₁⟩ :: post →
+      OwnLayOb A (fun _ => 0) [] [] (RunStep.last (σ₃ rd) pre) u₁ := by
+  intro pre post c p u₁ e
+  have e₀ : cutAt (σ₃ rd) (trYR rd) pre.length = RunStep.last (σ₃ rd) pre := by
+    rw [cutAt, e, List.take_left]
+  have e₁ : cutAt (σ₃ rd) (trYR rd) (pre.length + 1) = u₁ := by
+    rw [cutAt, e, List.take_length_add_append, List.take_succ_cons, List.take_zero,
+      RunStep.last_append]
+  have hk : (trYR rd)[pre.length]? = some ⟨true, c, p, u₁⟩ := by
+    rw [e]; simp
+  have hmem := RunStep.last_mem_cuts (σ₃ rd) pre (⟨true, c, p, u₁⟩ :: post)
+  rw [← e] at hmem
+  refine ⟨(fun _ h => nomatch h), fun b o h h₁ => ?_, fun w hw => absurd hw (cut_nowriterR rd _ hmem w),
+    (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
+  rw [← e₀] at h; rw [← e₁, own_monoR rd _ hk b h] at h₁; cases h₁
+
+/-- **The account across the reuse** (`SeqRD.window_acct` from the open
+release, `AccountAt.freeOnce` at the exit cut): the call's free of `Y`, at
+edge `0`, is charged to the lifetime born at cut `0`; `Y'` at the same
+address at the exit is the lifetime born at cut `4`; and the account
+separates them. -/
+theorem account_reuse {rd : ByteReader} (hV : V₀.WF A rd) :
+    AccountAt (σ₄ rd) (trR rd) 0x40 (spR.map DelEdge.erase) 5 ∧
+      liveAt (σ₄ rd) (trR rd) 0x40 0 = some 0 ∧ liveAt (σ₄ rd) (trR rd) 0x40 5 = some 4 ∧
+      (0 : Nat) ≠ 4 := by
+  obtain ⟨-, hr, d, tr₁, tr₂, sp, etr, hw, hend, -, -, -, hacc, -⟩ :=
+    SeqRD.window_acct (Ψ := []) (Q₀ := fun _ => False) (Q := fun _ => False) (P := fun _ => False)
+      (W := []) (seqY₀ rd hV) (seqR₁ rd hV) (fun _ h => h) (fun _ h => h.elim) (fun _ => [])
+      (fun pre post c' p' u₁ _ _ e _ => ob_trYR rd pre post c' p' u₁ e)
+      (fun _ _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl)
+      (by have := cutE₃ hV; rwa [endW_E] at this)
+  have wR := walkR (Ψ := []) (Q := fun _ => False) (P := fun _ => False) rd hV
+  have h₂ : tr₂ = [] := by
+    rcases hend with ⟨-, h₂⟩ | ⟨hd, -⟩
+    · exact h₂
+    · rw [etr] at wR; exact hw.done_prefix hd wR hr hr
+  subst h₂
+  rw [List.append_nil] at etr; subst etr
+  obtain ⟨-, hsp⟩ := hw.erase_eq wR hr hr
+  have hA := hacc 5 (by decide)
+  rw [hsp] at hA
+  exact ⟨hA, rfl, rfl, hA.freeOnce 0 5 tid 0x40 0 4 (by decide) (Nat.le_refl _) rfl rfl rfl⟩
+
+end ReuseCut
 
 /-! ## A retirement is a death -/
 
@@ -839,7 +973,7 @@ theorem acctM {rd : ByteReader} (hV : Va.WF A rd) :
       ((spineActs (spM.map DelEdge.erase)).filterMap DelAct.claims?).Perm
         ((spineActs (spM.map DelEdge.erase)).filterMap DelAct.activates?) ∧
       ∀ k ≤ 13, AccountAt (σ (m₁ rd)) (trRest rd) 0x400 (spM.map DelEdge.erase) k := by
-  obtain ⟨-, hr, d, tr₁, tr₂, sp, etr, hw, hend, -, hacc, hexit⟩ :=
+  obtain ⟨-, hr, d, tr₁, tr₂, sp, etr, hw, hend, -, -, -, hacc, hexit⟩ :=
     SeqRD.window_acct (Ψ := []) (Q₀ := fun _ => False) (Q := fun _ => False) (P := fun _ => False)
       (seqStart hV) (seqRest hV) (fun _ h => h) (fun _ h => h.elim) (fun _ => [])
       (fun pre post c' p' u₁ _ _ e _ => ob_trM rd pre post c' p' u₁ e)
@@ -1335,7 +1469,7 @@ theorem acctM₁ {rd : ByteReader} (hV : Va.WF A rd) :
       ((spineActs (spM₁.map DelEdge.erase)).filterMap DelAct.claims?).Perm
         ((spineActs (spM₁.map DelEdge.erase)).filterMap DelAct.activates?) ∧
       ∀ k ≤ 13, AccountAt (σ (m₁ rd)) (trRest₁ rd) 0x400 (spM₁.map DelEdge.erase) k := by
-  obtain ⟨-, hr, d, tr₁, tr₂, sp, etr, hw, hend, -, hacc, hexit⟩ :=
+  obtain ⟨-, hr, d, tr₁, tr₂, sp, etr, hw, hend, -, -, -, hacc, hexit⟩ :=
     SeqRD.window_acct (Ψ := []) (Q₀ := fun _ => False) (Q := fun _ => False) (P := fun _ => False)
       (seqStart hV) (seqRest₁ hV) (fun _ h => h) (fun _ h => h.elim) (fun _ => [])
       (fun pre post c' p' u₁ _ _ e _ => ob_trM₁ rd pre post c' p' u₁ e)

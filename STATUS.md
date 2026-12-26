@@ -4952,34 +4952,42 @@ and its exit are on main.
           splits into a walk of the call's deletion (`DelWalk`: its loop
           labels, exit and the other threads' edits with their cursors, its
           spine) and a remainder from `idle`; the cut invariant holds at
-          every cut, and the account (`AccountAt`) at every cut, the exit's
-          included, over the spine with cursor indices erased: before the
-          exit the call's run, after it the drained run; its labels'
-          guards, each landing (`commit`, `finalMT`) the label right after
-          the check by its thread at its source, slot and child, frees in
-          activation order and claims a permutation of the queued and
-          activated, the discharged slots each freed source's slots in
+          every cut, before the exit at the phase `del a` at the spine's
+          cursor and at the exit at `idle`, and the account (`AccountAt`) at
+          every cut, the exit's included, over the spine with cursor indices
+          erased: before the exit the call's run, after it the drained run;
+          its labels' guards (each as strict as the step's premises on the
+          run and its record), each landing (`commit`, `finalMT`) the label
+          right after the check by its thread at its source, slot and child,
+          frees in activation order and claims a permutation of the queued
+          and activated, the discharged slots each freed source's slots in
           order followed by the active source's prefix, each free at a
           present source at its full slot count; the run's nodes present
           and on the deletion set, the active and queued slots' children
           pinned (present, off the deletion set), each node's body kept,
           lifetimes along a pinned slot kept, no lifetime freed twice, each
           free at a source whose `stale` entries are its references; each
-          count a label reads its `m_rc` word's bytes at its cut
-          (`DelWalk.count_bytes`), and each count and ledger entry's change
-          the sum of its edges' charges (a label's own delta, another
-          thread's actual change), and in the global invariant's reading of
-          a multi-threaded count minus that sum (`AccountAt.counts_raw`), of
-          a single-threaded one that sum (`AccountAt.counts_raw_pos`), and in
-          general the counts' magnitudes (`AccountAt.counts_raw_abs`). At
+          count a label reads in the 32-bit range and its `m_rc` word's
+          bytes at its cut (`DelWalk.count_bytes`), each test's observed
+          count the count at its cut (`DelWalk.observed_at`); each ledger
+          entry's count over any interval, frees and reuse included, and
+          the count of an object present at every cut of an interval,
+          changed by the sum of the edges' charges (a label's own delta,
+          another thread's actual change); where the global invariant reads
+          the count at both ends, its reading minus that sum for a
+          multi-threaded count (`AccountAt.counts_raw`), that sum for a
+          single-threaded one (`AccountAt.counts_raw_pos`), and in general
+          the counts' magnitudes (`AccountAt.counts_raw_abs`). At
           the exit the frees are the root followed by the activations.
           Labels are fixed by the pre-state and the run (`label_unique`),
           and a step's effect is the label's (`DelStepAt.effect`);
           `DelWalk.account_erase`: two walks over one trace have equal
           erased accounts. Identity is by allocation lifetime (`liveAt`,
-          heap presence alone), with no premise that an address is not
-          reused; `EnvStepX.no_replace` gives, for another thread's step,
-          an object kept allocator-backed or its change private to one
+          heap-presence identity), with no premise that an address is not
+          reused; that a `some → some` entry is one object is the trusted
+          reading of the step definitions, which `EnvStepX.no_replace`
+          supports at the endpoints: for another thread's step, an object
+          kept allocator-backed or its change private to one
           thread. Tests (`tests/LeanObjectModelTests/DelAccount.lean`), on
           runs reached from an entry: the cursor at three consecutive equal
           empty runs, the call's in the middle, where another thread's

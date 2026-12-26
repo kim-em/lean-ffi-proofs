@@ -770,6 +770,7 @@ LedgerClean
   DelAct.lDelta
   edgeLDelta
   DelAct.reads?
+  DelAct.observed?
   AccountAt
   # OPSPLIT 3, OP3-6a's proof devices and headroomAt's ledger premise, EpisodeReplay.lean
   EpisodeReplay.SpendInv
