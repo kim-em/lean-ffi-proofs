@@ -38,17 +38,23 @@ Every other thread's edge of the window is accounted for on the split
 trace, by its step, its frame and an edit with the cursor after it; the
 atomic side is one `.ok` outcome at the split start, with no placement among
 the other threads' steps. The account is over the spine with its run
-indices and edits erased, and two walks over one trace have equal erased
-accounts (`DelWalk.account_erase`), so it depends on no run identity; the
-cursor and frame facts are about the walk the theorem gives. What the
-outcome must match, under the quiet premises: the frees, in order, each
-entry lifetime ended at the exit; each survivor of the support with its
-entry lifetime, heap entry and blocks; the ledger's rows mentioning an
-address of the support, up to order; the bytes of `R` off the freed
-objects' entry extents and entry blocks; and the count word of each
-survivor of the support whose four bytes are in `R`. Not the whole state
-(STATUS.md, DEL-INTERLEAVED-CMP, for what is not matched and the tests that
-show it).
+indices and edits erased, and two walks from one state over one trace, from
+cursors holding the same root run, have equal erased accounts at every cut
+(`DelWalk.account_erase`), so it depends on no run index; each edit
+witnesses the deletion list's change and the cursor's move, and equal runs
+can admit more than one; the cursor and frame facts are about the walk the
+theorem gives. Where the walk reaches its exit and is quiet on the support
+for the counts (`QuietCount`), the outcome is matched on: the frees, in
+order, each entry lifetime ended at the exit; each survivor of the support,
+which keeps its entry lifetime, with the landing's heap entry and block
+membership; where it is also quiet for the ledger (`QuietLedger`), the
+ledger's rows mentioning an address of the support, both sides filtered by
+address (a row at a reused address of the support included), up to order;
+and, for a byte set `R` it is quiet on (`QuietBytes`), the bytes of `R` off
+the freed objects' entry extents and entry blocks, and the count word of
+each survivor of the support whose four bytes are in `R`. Nothing else is
+asserted (STATUS.md, DEL-INTERLEAVED-CMP, for the tests showing where more
+fails).
 -/
 
 @[expose] public section

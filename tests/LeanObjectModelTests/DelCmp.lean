@@ -8,7 +8,7 @@ import LeanObjectModelTests.DelQuietBytes
 /-!
 # Tests for `DelCmp`: the comparison over interleaved runs
 
-`SeqRD.cmp_landing` applied to two sequenced interleaved runs from an open
+`SeqRD.cmp_landing` applied to three sequenced interleaved runs from an open
 release reached from an idle entry, its spine pinned, once erased, to the
 fixture's walk (`DelWalk.erase_eq`), and its conclusions read off there.
 
@@ -36,7 +36,8 @@ fixture's walk (`DelWalk.erase_eq`), and its conclusions read off there.
   the `.skippedInc` row, which is not about the support; `0x118`, past the
   child's extent in its block and off every freed object's extent, is freed
   storage and changed at the exit, and the byte past the block is the
-  landing's.
+  landing's; an `.ok` outcome keeping the entry bytes exists, and the exit
+  differs from it at `0x118` (`DelCmpTail.tail_differs`).
 - **The cursor moving** (`DelCmpThree.cmp_three`, on `DelAccount`'s
   three-run window): the other thread's start of `Z` at edge `1` is a push,
   by its change to the deletion list, and moves the call's run from cursor
@@ -206,7 +207,8 @@ namespace LeanObjectModelTests.DelCmpTail
 open LeanObjectModel
 open LeanObjectModelTests.DelCmp (get_of_erase loop_of_erase env_of_erase)
 open LeanObjectModelTests.OwnDelRun (tid σ loopM)
-open LeanObjectModelTests.DelQuietTail (Vt Vu Vw t₀ t₁ t₂ t₃ t₄ t₅ t₆ t₇ t₈ ownStartT checkT envInc
+open LeanObjectModelTests.GlobalInv (mem_of_lookup)
+open LeanObjectModelTests.DelQuietTail (Rt lT Vt Vu Vw t₀ t₁ t₂ t₃ t₄ t₅ t₆ t₇ t₈ ownStartT checkT envInc
   finalT freeRt popT freeC finishT trT spT walkT env_one cutE preT frees_landing freedStore_T rd₃_118
   tail_exists wfT)
 
@@ -463,6 +465,40 @@ theorem cmp_tail {rd : ByteReader} (hV : Vt.WF A rd) (VA : AllocView) (rdL : Byt
   · obtain ⟨y, hy, hye⟩ := get_of_erase hsp (m := 2) (x := .loop 0 (.finalMT 0 tid 0x400 0 0x100)) rfl
     obtain ⟨j, act, rfl, hact⟩ := loop_of_erase hye
     exact ⟨j, act, hy, hact, (hloop 2 j act hy).1, (hloop 2 j act hy).2⟩
+
+/-- **An outcome the tail differs from**: the atomic drop has an `.ok`
+outcome whose bytes are the entry's (the one survivor, `0x240`, keeps its
+sticky count, so `DeletionBytes` asks nothing more), and the exit's byte at
+`0x118` differs from it. -/
+theorem tail_differs {rd : ByteReader} (hV : Vt.WF A rd) :
+    ∃ VA, DecRefCold 0x400 Vt rd (.ok (VA, rd)) ∧
+      (RunStep.last (σ (t₁ rd)) (trT rd)).g.rd 0x118 ≠ rd 0x118 := by
+  obtain ⟨VA, rdL, hc⟩ := tail_exists hV
+  obtain ⟨o, ho, hm⟩ := hc
+  obtain rfl : o = Rt (-1) := Option.some.inj (ho.symm.trans rfl)
+  have h1 : decRefCold (Rt (-1)).1.rc = none := by decide
+  rw [h1] at hm
+  obtain ⟨F, HA, hD, -, -⟩ := hm
+  obtain rfl := frees_landing hD
+  refine ⟨{ Vt with heap := HA, blocks := Vt.blocks.filter fun b => b.1 ∉ [0x400, 0x100] },
+    ⟨Rt (-1), rfl, ?_⟩, rd₃_118 rd⟩
+  rw [h1]
+  refine ⟨[0x400, 0x100], HA, hD, rfl, fun _ _ _ _ => rfl, fun c o o' hc hc' hne => ?_⟩
+  exfalso
+  by_cases hcF : c ∈ [0x400, 0x100]
+  · rw [hD.freed c hcF] at hc'; cases hc'
+  · obtain ⟨rc', hdec, hHA⟩ := hD.survivors c o hc hcF
+    have hm := mem_of_lookup hc
+    simp only [lT, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hm
+    rcases hm with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact hcF (by decide)
+    · exact hcF (by decide)
+    · have he : edgesFrom Vt.heap [0x400, 0x100] 0x240 = 0 := by decide
+      rw [he] at hdec
+      have hrc := Option.some.inj hdec
+      rw [hHA] at hc'
+      cases hc'
+      exact hne hrc.symm
 
 /-- `cmp_tail` is not vacuous: the heap is well formed at some bytes, and
 an `.ok` outcome of the atomic drop exists. -/

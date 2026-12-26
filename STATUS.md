@@ -4915,18 +4915,23 @@ and its exit are on main.
         the comparison observes run identity, which `EnvE_RDAt` does not
         fix), and the theorem over interleaved `SeqRD` runs; this is
         DEL-INTERLEAVED's exit. Decided: the comparison is over the window
-        from the split start to the matching finish, the call's run followed
+        from the split start to the matching finish (the walk may stop
+        before it, and then gives the frame and the account alone), the call's run followed
         by the cursor of each other thread's edit, and is not a whole-state
-        `DelSameResult` or a byte equality, because against the landing at
-        the split start the whole state is not matched on the tested runs:
+        `DelSameResult` (whose fields include the view and the ledger) or a
+        byte equality, because against the landing at the split start the
+        whole state is not matched on the tested runs:
         on the hand-offs `0x100`'s entry lifetime ends while the landing
         keeps it (`DelQuietHandoff.handoff_not_quiet`,
         `DelQuietHandoff1.handoff1_not_quiet`), another thread's store
         changes a byte the landing keeps (`DelQuietRich.bytes_rich`, at
         `0x200`), and the exit's ledger keeps another thread's skipped
-        increment (`DelCmpTail.cmp_tail`). No merged theorem places the
-        landing anywhere but the split start, so no other serial placement
-        is shown to fail. Identity is by
+        increment (`DelCmpTail.cmp_tail`). These counterexamples compare
+        against the landing at the split start. Design rationale for
+        choosing the window comparison, from the analysis before
+        DEL-CMP-FRAME, not proved here (no merged theorem shows them): a
+        schedule over two children and a sticky count each defeat every
+        serial placement of the atomic landing. Identity is by
         allocation lifetime, with no premise that an address is not reused.
         The statement: every other thread's edge of the window is accounted
         for on the split trace, by its step (`OtherStepT`), its frame on the
@@ -4935,25 +4940,30 @@ and its exit are on main.
         `SeqRD.delCursor` on the sequenced run). The atomic side is one
         `.ok` outcome at the split start, not placed among the other
         threads' steps; it must match the exit observations below, under
-        the quiet premises. No edit is tied to the other thread's action:
-        the account is over the spine with its run indices and edits erased,
-        and two walks over one trace from the start's run have equal erased
-        accounts (`DelWalk.account_erase`), so the account depends on no run
-        identity; the cursor and frame facts are about the walk the theorem
-        gives. The observations matched:
-        - where the other threads' edges are quiet on the landing's support
-          for the counts (`QuietCount`): the frees, in order, each entry
-          lifetime ended at the exit, and each survivor of the support with
-          its entry lifetime, heap entry and blocks (`QuietCountResult`);
+        the quiet premises. The edit witnesses the deletion list's change
+        and the cursor's move; equal runs can admit more than one edit. The
+        account is over the spine with its run indices and edits erased, and
+        two walks from one state over one trace, from cursors holding the
+        same root run, have equal erased accounts at every cut
+        (`DelWalk.account_erase`), so the account depends on no run index;
+        the cursor and frame facts are about the walk the theorem gives. The
+        observations matched, each where the walk reaches its matching
+        finish and the other threads' edges are quiet on the landing's
+        support for the counts (`QuietCount`):
+        - the frees, in order, each entry lifetime ended at the exit, and
+          each survivor of the support, which keeps its entry lifetime, with
+          the landing's heap entry and block membership (`QuietCountResult`);
         - where they are also quiet for the ledger (`QuietLedger`): the
           ledger's rows mentioning an address of the support, up to order,
-          the start's followed by the landing's skips (`DropSkips`);
-        - for each byte set `R` they keep (`QuietBytes`): the bytes of `R`
+          the start's followed by the landing's skips (`DropSkips`), both
+          sides filtered by address, a row at a reused address of the
+          support included;
+        - for each byte set `R` they also keep (`QuietBytes`): the bytes of `R`
           off the freed objects' entry extents and entry blocks
           (`freedStore`), and the count word of each survivor of the support
           whose four bytes are in `R`.
-        Not matched: the rest of the state, and anything without these
-        premises. Rows not about the support: the exit's ledger keeps
+        Nothing else is asserted. Where more fails on the tests. Rows not
+        about the support: the exit's ledger keeps
         another thread's skipped increment (`DelCmpTail.cmp_tail`). Bytes
         off `R`: another thread's store at `0x200` (`DelQuietRich.bytes_rich`).
         Without `QuietCount`, on the hand-offs `0x100`'s entry lifetime ends
@@ -4998,7 +5008,9 @@ and its exit are on main.
           `2`; the exit's ledger keeps the row while the landing's skips
           about the support are none; `0x118`, past the child's extent in its
           block and off every freed extent, is freed storage changed at the
-          exit, and the byte past the block is the landing's;
+          exit, and differs there from an `.ok` outcome keeping the entry
+          bytes (`DelCmpTail.tail_differs`); the byte past the block is the
+          landing's;
         - the cursor moving (`DelCmpThree.cmp_three`, `DelAccount`'s
           three-run window): the other thread's start of `Z` at edge `1` is
           a push, by its change to the deletion list, and moves the call's
