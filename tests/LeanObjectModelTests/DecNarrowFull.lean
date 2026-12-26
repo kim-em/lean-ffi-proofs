@@ -80,11 +80,11 @@ def gOf (o : Obj) (m : Nat) (rd : ByteReader) : GState :=
   ⟨Vof o m, rd, heldOf [(0x40, 1)], [], [], [], [], [], [], []⟩
 
 def sOf (o : Obj) (m : Nat) (rd : ByteReader) : RunState :=
-  ⟨gOf o m rd, fun _ => 0, fun _ => False, fun _ => False⟩
+  ⟨gOf o m rd, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 /-- A state after: the view `V'`, bytes `rd'`, the references `held'`. -/
 def sAfter (V' : AllocView) (rd' : ByteReader) (held' : Nat → Nat) : RunState :=
-  ⟨⟨V', rd', held', [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+  ⟨⟨V', rd', held', [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 /-! ## The zero's last drop -/
 

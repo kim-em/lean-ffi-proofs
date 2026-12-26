@@ -60,8 +60,8 @@ def g₁ : GState :=
   ⟨Vw 2 B, setRcBytes (rdR 1) 2, heldOf [(0x40, 2), (0x100, 1)],
     List.replicate (incSkipped 1 1) (.skippedInc 0x40), [], [], [], [], [], []⟩
 
-def s₀ : RunState := ⟨g₀, fun _ => 0, fun _ => False, fun _ => False⟩
-def s₁ : RunState := ⟨g₁, fun _ => 0, fun _ => False, fun _ => False⟩
+def s₀ : RunState := ⟨g₀, fun _ => 0, fun _ => False, fun _ => False, none⟩
+def s₁ : RunState := ⟨g₁, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem box_extent : B.extent = 16 := by decide
 
@@ -81,6 +81,7 @@ theorem held_le₀ (q : Nat) : (fun _ => 0) q + s₀.mine q + hf q ≤ s₀.g.he
 /-- **The discipline at the entry**: `a` unshared and reached by the call's
 caller alone; the other thread's box shared by no reference of the call's. -/
 theorem disc₀ : Discipline Q hf s₀ where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv (Vw 1 B) (heldOf [(0x40, 1), (0x100, 1)]) [] [] from
     ⟨globalCount_of_check (l := lw 1 B) (hl := [(0x40, 1), (0x100, 1)]) (by decide),
       fun _ h => by cases h⟩
@@ -110,7 +111,7 @@ theorem disc₀ : Discipline Q hf s₀ where
   callMark := (GState.callIdle_nil rfl).callMark
   callOne := (GState.callIdle_nil rfl).callOne
 
-theorem disc : DisciplineS Q (fun _ => False) hf [] s₀ := DisciplineS.iff_nil.mpr disc₀
+theorem disc : DisciplineS Q (fun _ => False) hf [] s₀ := (DisciplineS.iff_nil rfl).mpr disc₀
 
 /-- **`unshared_sign_env`'s premises but the trace, met together.** -/
 theorem premises : DisciplineS Q (fun _ => False) hf [] s₀ ∧ 0 < hf 0x100 ∧
@@ -199,6 +200,9 @@ theorem env : OtherStepT A [] Q (fun _ => False) 1 (· ∈ ([] : List Nat)) hf (
   callChecks _ := rfl
   callWriters _ _ := rfl
   checkAccess _ _ h := absurd h (Nat.lt_irrefl _)
+  callWin := rfl
+  callWinRec _ _ _ _ := rfl
+  noCallLoan _ _ := rfl
 
 /-- **`unshared_keep` across the real step**: `a`'s heap entry kept, while
 the step changes the state (the other thread's box's count). -/

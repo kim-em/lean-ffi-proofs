@@ -107,7 +107,7 @@ theorem irun {E : RuntimeEnv A} (hE : E.Fresh 0x40 8) (rd : ByteReader) :
 /-- The other thread's allocation from a state at `t₁`, in front of the
 global raw list. -/
 def σ₂ (σ₁ : RunState) : RunState :=
-  ⟨{ σ₁.g with V := W₂, raw := (0x80, 8) :: σ₁.g.raw }, σ₁.mine, σ₁.mineTok, σ₁.hfTok⟩
+  ⟨{ σ₁.g with V := W₂, raw := (0x80, 8) :: σ₁.g.raw }, σ₁.mine, σ₁.mineTok, σ₁.hfTok, σ₁.callWin⟩
 
 /-- At the end: the other thread's block still a token of some thread,
 the call's no longer a raw one. -/

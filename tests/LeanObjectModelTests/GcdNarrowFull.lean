@@ -72,7 +72,7 @@ open LeanObjectModel.DecNarrowTests (PA)
 `tok`; nothing else in flight. -/
 def stOf (V : AllocView) (rd : ByteReader) (held : Nat → Nat) (raw : List (Nat × Nat))
     (mine : Nat → Nat) (tok : Nat × Nat → Prop) : RunState :=
-  ⟨⟨V, rd, held, [], [], [], raw, [], [], []⟩, mine, tok, fun _ => False⟩
+  ⟨⟨V, rd, held, [], [], [], raw, [], [], []⟩, mine, tok, fun _ => False, none⟩
 
 /-- The tracked operand at `0x40`, a heap scalar array. -/
 def tObj : Obj := (⟨1, objectCsSz, 1, Layout.tagScalarArray⟩, .sarray 8 [])
@@ -580,7 +580,7 @@ theorem check_edge {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} (hf : Nat → Nat) (
     rfl
     (.inl ⟨fun _ h => absurd h (by rw [GState.writers_nil rfl]; exact List.not_mem_nil),
       .root (.inl (by show 0 < held₀ 0x40 + hf 0x40; have : held₀ 0x40 = 2 := rfl; omega))⟩)
-    rfl rfl rfl (GState.callIdle_nil rfl)
+    rfl rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 /-- The bytes at the no-op slot-0 write: `t`'s count `-1`, and slot 0
 already `y`'s pointer. -/

@@ -242,6 +242,7 @@ theorem DisciplineS.final_unref {Q P : Nat → Prop} {hf : Nat → Nat} {W : Lis
       | persistent chain =>
         obtain ⟨⟨-, hnd, -, src, hlast, hown⟩, -⟩ := hok
         exact hsec src (hnd src (List.mem_of_getLast? hlast)) hown
+      | call chain => exact hok.elim
     · have := PendingOp.parked_le_pendHeld hl w
       simp only [PendingOp.parked, hs, and_self, not_false_eq_true, ↓reduceIte, reduceCtorEq] at this
       omega

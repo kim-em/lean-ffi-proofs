@@ -309,7 +309,7 @@ def fV : AllocView := ⟨.ofList fl, [], [(0x40, 24)]⟩
 
 def frd : ByteReader := readerOf fl
 
-def fs : RunState := ⟨⟨fV, frd, rheld, [], [], [], [], [], [], []⟩, rmine, fun _ => False, fun _ => False⟩
+def fs : RunState := ⟨⟨fV, frd, rheld, [], [], [], [], [], [], []⟩, rmine, fun _ => False, fun _ => False, none⟩
 
 theorem fwf : fV.WF A frd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -327,7 +327,7 @@ theorem fwf : fV.WF A frd := by
 
 theorem fdisc_of {mine hf : Nat} (h : mine + hf ≤ 3) (hf1 : 0 < hf) :
     Discipline rQ (heldOf [(0x40, hf)])
-      ⟨⟨fV, frd, rheld, [], [], [], [], [], [], []⟩, heldOf [(0x40, mine)], fun _ => False, fun _ => False⟩ where
+      ⟨⟨fV, frd, rheld, [], [], [], [], [], [], []⟩, heldOf [(0x40, mine)], fun _ => False, fun _ => False, none⟩ where
   inv := show GlobalInv fV rheld [] [] from
     ⟨globalCount_of_check (l := fl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
@@ -934,7 +934,7 @@ def xhf : Nat → Nat := heldOf [(0x80, 1)]
 def xQ : Nat → Prop := fun q => q = 0x80
 
 def xs : RunState :=
-  ⟨⟨xV, xrd, heldOf xheldL, [], [], [], [], [], [], []⟩, heldOf xmineL, fun _ => False, fun _ => False⟩
+  ⟨⟨xV, xrd, heldOf xheldL, [], [], [], [], [], [], []⟩, heldOf xmineL, fun _ => False, fun _ => False, none⟩
 
 theorem xwf : xV.WF A xrd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -965,6 +965,7 @@ theorem xle (q : Nat) : xs.mine q + xhf q ≤ xs.g.held q := by
     rw [xheldOf_keys (by decide) h, xheldOf_keys (by decide) h]; exact Nat.zero_le _
 
 theorem xdisc : Discipline xQ xhf xs where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv xV (heldOf xheldL) [] [] from
     ⟨globalCount_of_check (l := xl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl xle
@@ -1084,6 +1085,7 @@ abbrev wGap : ApplyGap := [(τD.g.V, τD.g.rd)]
 
 /-- `σD` is also a state of the discipline at `⊥` (no window open yet). -/
 theorem discD : Discipline Q₂ hf σD where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   winNotQ _ _ _ _ h := by simp [σD, sD, sC, s] at h
   inv := discDP.inv
   markHeld_le := discDP.markHeld_le

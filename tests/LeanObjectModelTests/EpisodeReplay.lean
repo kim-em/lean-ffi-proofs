@@ -252,16 +252,16 @@ theorem race_replay : Replay C hist [] (r Rm m₀) tr := by
   refine ⟨hist_count, rfl, GRunS.entryOK_nil _, race_matches, fun k x b st hx hb hst => ?_⟩
   rcases k with _ | _ | _ | _ | k
   · cases hx; cases hb; cases hst
-    exact ⟨rfl, envC1, fun h => by simp [Ticket.ofCall, t1, C] at h, checkT1⟩
+    exact ⟨rfl, envC1, ⟨fun h => by simp [Ticket.ofCall, t1, C] at h, Ticket.not_ofCallGet rfl⟩, checkT1⟩
   · cases hx; cases hb; cases hst
-    refine ⟨rfl, fun t ht ho => ?_, rfl, fun ⟨_, hw, _⟩ => by simp [tr, RunStep.last, r, R0, Rm, GState.writers, PendingOp.writer?] at hw,
+    refine ⟨rfl, ⟨fun t ht ho => ?_, fun _ _ h => (Ticket.not_ofCallGet rfl h).elim, WinGet.of_none rfl rfl⟩, rfl, fun ⟨_, hw, _⟩ => by simp [tr, RunStep.last, r, R0, Rm, GState.writers, PendingOp.writer?] at hw,
       by decide, rfl, checkR, own_checkR⟩
     simp only [x1, List.mem_cons, List.not_mem_nil, or_false] at ht
     subst ht; cases ho
   · cases hx; cases hb; cases hst
-    exact ⟨rfl, envT1, fun h => by simp [Ticket.ofCall, t1, C] at h, .inl ⟨rfl, rfl, landT1⟩⟩
+    exact ⟨rfl, envT1, ⟨fun h => by simp [Ticket.ofCall, t1, C] at h, Ticket.not_ofCallGet rfl⟩, .inl ⟨rfl, rfl, landT1⟩⟩
   · cases hx; cases hb; cases hst
-    refine ⟨rfl, fun t ht _ => ⟨t0, rfl, ?_⟩, rfl,
+    refine ⟨rfl, ⟨fun t ht _ => ⟨t0, rfl, ?_⟩, fun _ _ h => (Ticket.not_ofCallGet rfl h).elim, WinGet.of_none rfl rfl⟩, rfl,
       fun ⟨_, hw, _⟩ => by
         simp [tr, RunStep.last, r, R2, R1, TempRunS.R1a, R0, Rm, GState.writers, PendingOp.writer?] at hw, rfl, rfl, rfl,
       GState.callIdle_nil rfl, rawR, rfl, access R2, rfl⟩
@@ -329,6 +329,7 @@ theorem race_headroom : ∀ k ≤ tr.length, let g := (RunStep.last (r Rm m₀) 
 /-- The discipline at the race's start: the call holds the box's one
 reference, nothing in flight. -/
 theorem race_disc₀ : Discipline Q hf (r Rm m₀) where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := ⟨GlobalInv.globalCount_of_check (l := lw (S + 1) gc) (hl := [(0x40, 1)]) (L := LS (S + 1))
     (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by simp [r, m₀, Rm]
@@ -359,7 +360,7 @@ theorem race_disc₀ : Discipline Q hf (r Rm m₀) where
   callOne := (GState.callIdle_nil rfl).callOne
 
 theorem race_disc : DisciplineS C.Q C.P C.hf [] (r Rm m₀) :=
-  DisciplineS.iff_nil.mpr (race_disc₀.monoP fun _ h => h.elim)
+  (DisciplineS.iff_nil rfl).mpr (race_disc₀.monoP fun _ h => h.elim)
 
 theorem race_ledger : ReleaseLedger (r Rm m₀) tr := by
   intro k hk g a

@@ -116,13 +116,25 @@ SPEC = [
          edits={'<header>': [('(Q Qm : Nat → Prop) (hf c p : Nat → Nat)',
                               '(Q Qm : Nat → Prop) (tid : Nat) (cw : Nat → Prop) [DecidablePred cw] '
                               '(hf c p : Nat → Nat)')],
-                'prim': [('(step : EnvPrim A c p s.g s\'.g)', '(step : EnvPrimX A c p s.g s\'.g)')],
+                'prim': [('(step : EnvPrim A c p s.g s\'.g)', '(step : EnvPrimX A c p s.g s\'.g)'),
+                         ('(idle : s.g.CallIdle) :', '(idle : s.g.CallIdle) (callWin : s\'.callWin = s.callWin) (noWin : s.callWin = none) :')],
                 'alloc': [('ObjAt A s\'.g.rd x o ∧ ZeroPadded s\'.g.rd x o)',
                            'ObjAt A s\'.g.rd x o ∧ ZeroPadded s\'.g.rd x o ∨ '
                            '∃ cap rd₀, o.2 = .array cap [] ∧ (∃ n ≤ cap, WordAt s\'.g.rd (x + Layout.offSize) n) ∧ '
                            'WritesOnly rd₀ s\'.g.rd (x + Layout.offSize) 8 ∧ '
-                           'ObjAt A rd₀ x o ∧ ZeroPadded rd₀ x o)')]},
-         drops=[], additions=['check', 'land', 'staleSkip', 'writer', 'writerSettle', 'writerLand']),
+                           'ObjAt A rd₀ x o ∧ ZeroPadded rd₀ x o)'),
+                          ('(pend : s\'.g.pend = s.g.pend) :', '(pend : s\'.g.pend = s.g.pend) (callWin : s\'.callWin = s.callWin) (noWin : s.callWin = none) :')],
+                # the window frame (GETWIN-2): the token moves only at a get, and no
+                # other own step runs inside its window
+                'update': [('(keeps : UpdateKeeps y hf ((Qm, hf) :: Ψ) s.g s\'.g) :',
+                            '(keeps : UpdateKeeps y hf ((Qm, hf) :: Ψ) s.g s\'.g) (callWin : s\'.callWin = s.callWin) (noWin : s.callWin = none) :')],
+                'thunk': [('(pend : s\'.g.pend = s.g.pend) :', '(pend : s\'.g.pend = s.g.pend) (callWin : s\'.callWin = s.callWin) (noWin : s.callWin = none) :')],
+                'refx': [('(h : OwnRefx A Ψ Q Qm hf c p s s\' x o b) :',
+                          '(h : OwnRefx A Ψ Q Qm hf c p s s\' x o b) (callWin : s\'.callWin = s.callWin) (noWin : s.callWin = none) :')],
+                'walk': [('(c0 : c = fun _ => 0) (p0 : p = fun _ => 0) :',
+                          '(c0 : c = fun _ => 0) (p0 : p = fun _ => 0) (callWin : s\'.callWin = s.callWin) (noWin : s.callWin = none) :')]},
+         drops=[], additions=['check', 'land', 'staleSkip', 'writer', 'writerSettle', 'writerLand',
+                              'get']),
     dict(copy='OtherStepT', file='LeanObjectModel/OtherStepT.lean', legacy='OtherStepP', kind='structure',
          renames=[('OtherStepT', 'OtherStepP')],
          edits={'<header>': [('(Q P : Nat → Prop) (hf c p : Nat → Nat)',
@@ -132,7 +144,7 @@ SPEC = [
                 'stores': [("(PendStep A c p s.g s'.g ∧", "(OpStepX A c p s.g s'.g ∧")],
                 'pend_eq': [("PendStep A c p s.g s'.g ∨ EnvStale A c p s.g s'.g",
                              "OpStepX A c p s.g s'.g ∨ ∃ t' a n, CheckedLand A t' a n s.g s'.g")]},
-         drops=[], additions=['callChecks', 'callWriters', 'checkAccess']),
+         drops=[], additions=['callChecks', 'callWriters', 'checkAccess', 'callWin', 'callWinRec']),
 ] + [
     # ASSUMED-BACKING: the lift chain of CallLiftI.lean over a rely step `R`
     # (LeanObjectModel/RelyBacked.lean). The parameter `R : RelyStep` stands for

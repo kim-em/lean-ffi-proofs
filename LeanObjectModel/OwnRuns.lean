@@ -163,7 +163,7 @@ theorem OwnStep.freshRun {Q : Nat → Prop} {hf : Nat → Nat}
       GRun (OwnStepM A Ψ Q (fun _ => True) hf) env (fun q => o.2.refs.count q) (single r) s
         ⟨⟨s.g.V.addObj r o, rd', fun q => s.g.held q + single r q - o.2.refs.count q, s.g.L, s.g.D,
           s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, fun q => s.mine q + single r q - o.2.refs.count q, mt,
-          s.hfTok⟩ := by
+          s.hfTok, s.callWin⟩ := by
   have hr0 : s.g.V.heap r = none := hfb.heap_none hext
   obtain ⟨hn, hF, hok, hap⟩ := hfb
   have hnot : (r, o.extent) ∉ s.g.raw ++ s.g.resv := fun hm => by
@@ -176,9 +176,9 @@ theorem OwnStep.freshRun {Q : Nat → Prop} {hf : Nat → Nat}
   let V₂ : AllocView := { s.g.V with pending := (r, o.extent) :: s.g.V.pending }
   let s₂ : RunState := ⟨{ s.g with V := V₂, rd := rd₁, raw := (r, o.extent) :: s.g.raw }, s.mine,
     fun b => (s₁.mineTok b ∨ b ∉ s₁.g.raw ++ s₁.g.resv) ∧ b ∈ (r, o.extent) :: s.g.raw ++ s.g.resv,
-    s.hfTok⟩
+    s.hfTok, s.callWin⟩
   let s₃ : RunState := ⟨{ s₂.g with rd := rd' }, s.mine,
-    fun b => (s₂.mineTok b ∨ b ∉ s₂.g.raw ++ s₂.g.resv) ∧ b ∈ s₂.g.raw ++ s₂.g.resv, s.hfTok⟩
+    fun b => (s₂.mineTok b ∨ b ∉ s₂.g.raw ++ s₂.g.resv) ∧ b ∈ s₂.g.raw ++ s₂.g.resv, s.hfTok, s.callWin⟩
   let mt := fun b => (s₃.mineTok b ∨ b ∉ s₃.g.raw ++ s₃.g.resv) ∧ b ∈ s.g.raw ++ s.g.resv
   have hm₂ : s₂.mineTok (r, o.extent) := ⟨.inr hnot, List.mem_cons_self⟩
   have hm₃ : s₃.mineTok (r, o.extent) := ⟨.inl hm₂, List.mem_cons_self⟩
@@ -217,7 +217,7 @@ theorem OwnStep.freshRun {Q : Nat → Prop} {hf : Nat → Nat}
   have st₄ : OwnStepM A Ψ Q (fun _ => True) hf (fun q => o.2.refs.count q) (single r) s₃
       ⟨⟨s.g.V.addObj r o, rd', fun q => s.g.held q + single r q - o.2.refs.count q, s.g.L, s.g.D,
         s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, fun q => s.mine q + single r q - o.2.refs.count q, mt,
-        s.hfTok⟩ :=
+        s.hfTok, s.callWin⟩ :=
     .alloc (.adopt List.mem_cons_self List.mem_cons_self hr0 hobj.2.1 hrc
         hrh (AllocView.publish_allocated _ _ _).symm rfl rfl
         rfl rfl rfl (List.erase_cons_head _ _).symm rfl hah)
@@ -361,7 +361,7 @@ theorem OwnStep.incEachRunIdle {Q : Nat → Prop} {hf : Nat → Nat}
         GRun (fun c p u u' => OwnStepM A Ψ Q (fun _ => True) hf c p u u' ∧ u.g.CallIdle ∧ u'.g.CallIdle)
           env (fun _ => 0) (fun q => ws.count q) s
         ⟨⟨V', rd', fun q => s.g.held q + ws.count q, s.g.L ++ K, s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
-          fun q => s.mine q + ws.count q, s.mineTok, s.hfTok⟩
+          fun q => s.mine q + ws.count q, s.mineTok, s.hfTok, s.callWin⟩
   | [], s, V', rd', h, hinv, _, _ => by
     obtain ⟨hV, hb, -⟩ := h
     have hV' : V' = s.g.V := by
@@ -394,7 +394,7 @@ theorem OwnStep.incEachRunIdle {Q : Nat → Prop} {hf : Nat → Nat}
         · simp [V₁, LeanHeap.setRc, e]
     let s₁ : RunState := ⟨⟨V₁, rd₁, fun q => s.g.held q + (if q = w then 1 else 0),
       s.g.L ++ List.replicate (incSkipped o.1.rc 1) (.skippedInc w), s.g.D, s.g.dels, s.g.raw,
-      s.g.resv, s.g.marks, s.g.pend⟩, fun q => s.mine q + (if q = w then 1 else 0), s.mineTok, s.hfTok⟩
+      s.g.resv, s.g.marks, s.g.pend⟩, fun q => s.mine q + (if q = w then 1 else 0), s.mineTok, s.hfTok, s.callWin⟩
     have hinv₁ : s₁.g.Inv := by simpa [GState.Inv] using hG
     have hst₁ : OwnStepM A Ψ Q (fun _ => True) hf (fun _ => 0) (fun q => if q = w then 1 else 0) s s₁ :=
       OwnPrimStep.ownStep ⟨⟨.incRefN hwD ho hrr ⟨o, ho, hok, hrr, hbytes, hhdr, fun _ => hca⟩
@@ -548,10 +548,10 @@ theorem OwnStep.incEachRunIdle {Q : Nat → Prop} {hf : Nat → Nat}
         · simp [s₁, e, Ne.symm e]
       have := hG₂; simp only [hc, s₁, List.append_assoc] at this; exact this
     have e : (⟨⟨V', rd', fun q => s₁.g.held q + ws.count q, s₁.g.L ++ K₂, s₁.g.D, s₁.g.dels, s₁.g.raw,
-        s₁.g.resv, s₁.g.marks, s₁.g.pend⟩, fun q => s₁.mine q + ws.count q, s₁.mineTok, s₁.hfTok⟩ : RunState) =
+        s₁.g.resv, s₁.g.marks, s₁.g.pend⟩, fun q => s₁.mine q + ws.count q, s₁.mineTok, s₁.hfTok, s₁.callWin⟩ : RunState) =
         ⟨⟨V', rd', fun q => s.g.held q + (w :: ws).count q,
           s.g.L ++ (List.replicate (incSkipped o.1.rc 1) (.skippedInc w) ++ K₂), s.g.D, s.g.dels,
-          s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, fun q => s.mine q + (w :: ws).count q, s.mineTok, s.hfTok⟩ := by
+          s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, fun q => s.mine q + (w :: ws).count q, s.mineTok, s.hfTok, s.callWin⟩ := by
       have hc : ∀ q, (if q = w then 1 else 0) + ws.count q = (w :: ws).count q := fun q => by
         by_cases e : q = w
         · subst e; simp; omega
@@ -575,7 +575,7 @@ theorem OwnStep.incEachRun {Q : Nat → Prop} {hf : Nat → Nat}
         GlobalInv V' (fun q => s.g.held q + ws.count q) (s.g.L ++ K) s.g.D ∧
         GRun (OwnStepM A Ψ Q (fun _ => True) hf) env (fun _ => 0) (fun q => ws.count q) s
         ⟨⟨V', rd', fun q => s.g.held q + ws.count q, s.g.L ++ K, s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
-          fun q => s.mine q + ws.count q, s.mineTok, s.hfTok⟩ :=
+          fun q => s.mine q + ws.count q, s.mineTok, s.hfTok, s.callWin⟩ :=
   fun ws s _ _ h hinv hidle hws =>
     let ⟨K, hK, hU, hG, hr⟩ := OwnStep.incEachRunIdle (Ψ := Ψ) (Q := Q) (hf := hf) (env := env) ws s h hinv hidle hws
     ⟨K, hK, hU, hG, hr.ofIdle⟩
@@ -603,7 +603,7 @@ theorem NewObj.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       GRun (OwnStepM A Ψ Q (fun _ => True) hf) env (fun q => o.2.refs.count q) (single r) s
         ⟨⟨V', rd', fun q => s.g.held q + single r q - o.2.refs.count q, s.g.L, s.g.D,
           s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, fun q => s.mine q + single r q - o.2.refs.count q, mt,
-          s.hfTok⟩ := by
+          s.hfTok, s.callWin⟩ := by
   obtain ⟨hfb, rd₁, hsc, hw, hobj, rfl⟩ := h
   exact OwnStep.freshRun s hE hmx hinv hidle ht hext hfb hsc hw hobj hz hrc hah hrefs hrh
 
@@ -619,7 +619,7 @@ theorem NewObj.ownRun_nil {Q : Nat → Prop} {hf : Nat → Nat}
     ∃ mt : Nat × Nat → Prop, (∀ b, mt b ↔ s.mineTok b ∧ b ∈ s.g.raw ++ s.g.resv) ∧
       GRun (OwnStepM A Ψ Q (fun _ => True) hf) env (fun _ => 0) (single r) s
         ⟨⟨V', rd', fun q => s.g.held q + single r q, s.g.L, s.g.D,
-          s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, fun q => s.mine q + single r q, mt, s.hfTok⟩ := by
+          s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, fun q => s.mine q + single r q, mt, s.hfTok, s.callWin⟩ := by
   obtain ⟨mt, hmt, hrun⟩ := h.ownRun (Q := Q) (hf := hf) (env := env) s hE hmx hinv hidle ht hext hz hrc hah
     (fun q => by rw [hnil]; exact Nat.zero_le _) (fun q => by rw [hnil]; exact Nat.zero_le _)
   exact ⟨mt, hmt, by simpa only [hnil, List.count_nil, Nat.sub_zero] using hrun⟩
@@ -636,7 +636,7 @@ theorem NewBig.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     ∃ mt : Nat × Nat → Prop, (∀ b, mt b ↔ s.mineTok b ∧ b ∈ s.g.raw ++ s.g.resv) ∧
       GRun (OwnStepM A Ψ Q (fun _ => True) hf) env (fun _ => 0) (single r) s
         ⟨⟨V', rd', fun q => s.g.held q + single r q, s.g.L, s.g.D,
-          s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, fun q => s.mine q + single r q, mt, s.hfTok⟩ := by
+          s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, fun q => s.mine q + single r q, mt, s.hfTok, s.callWin⟩ := by
   obtain ⟨-, other, cap, -, hfb, rd₁, hsc, hw, hobj, rfl⟩ := h
   have hE' := hE (bigObj other cap bytes) (by simp [AllocView.addObj, LeanHeap.set])
   exact NewObj.ownRun_nil s ⟨hfb, rd₁, hsc, hw, hobj, rfl⟩ hE'.1 hE'.2 hinv hidle ht hext
@@ -653,7 +653,7 @@ theorem StringResult.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     ∃ mt : Nat × Nat → Prop, (∀ b, mt b ↔ s.mineTok b ∧ b ∈ s.g.raw ++ s.g.resv) ∧
       GRun (OwnStepM A Ψ Q (fun _ => True) hf) env (fun _ => 0) (single r) s
         ⟨⟨V', rd', fun q => s.g.held q + single r q, s.g.L, s.g.D,
-          s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, fun q => s.mine q + single r q, mt, s.hfTok⟩ := by
+          s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, fun q => s.mine q + single r q, mt, s.hfTok, s.callWin⟩ := by
   obtain ⟨cap, -, hn⟩ := h
   have hE' := hE (strObj cap str) (by
     obtain ⟨-, -, -, -, -, hV'⟩ := hn; rw [hV']; simp [AllocView.addObj, LeanHeap.set])
@@ -684,7 +684,7 @@ theorem SharedBig.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       (Q r → ∀ o, s.g.V.heap r = some o → o.1.rc ≤ 0)) :
     ∃ L', GRun (OwnStepM A Ψ Q (fun _ => True) hf) env (fun _ => 0) (single r) s
       ⟨⟨V', rd', fun q => s.g.held q + single r q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
-        fun q => s.mine q + single r q, s.mineTok, s.hfTok⟩ := by
+        fun q => s.mine q + single r q, s.mineTok, s.hfTok, s.callWin⟩ := by
   obtain ⟨-, -, rd₁, hsc, hinc⟩ := h
   obtain ⟨hrD, hcw, hca, hacc, hQ⟩ := hr
   have e : ∀ q, [r].count q = single r q := fun q => by
@@ -697,9 +697,9 @@ theorem SharedBig.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       exact ⟨hrD, hcw.of_scratch hsc, hca, hacc, hQ⟩)
   refine ⟨s.g.L ++ K, ?_⟩
   have hs : (⟨⟨V', rd', fun q => s.g.held q + [r].count q, s.g.L ++ K, s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
-      fun q => s.mine q + [r].count q, s.mineTok, s.hfTok⟩ : RunState) =
+      fun q => s.mine q + [r].count q, s.mineTok, s.hfTok, s.callWin⟩ : RunState) =
       ⟨⟨V', rd', fun q => s.g.held q + single r q, s.g.L ++ K, s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
-        fun q => s.mine q + single r q, s.mineTok, s.hfTok⟩ := by
+        fun q => s.mine q + single r q, s.mineTok, s.hfTok, s.callWin⟩ := by
     simp only [e]
   rw [← hs]
   exact (GRun.own (OwnStep.scratch s hinv hidle hsc) hrun).cast (fun _ => rfl) fun q => by rw [e]; simp
@@ -725,7 +725,7 @@ theorem BigResult.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       (∀ b, mt b → s.mineTok b) ∧ (∀ b, s.mineTok b → b ∈ s.g.raw ++ s.g.resv → mt b) ∧
       GRun (OwnStepM A Ψ Q (fun _ => True) hf) env (fun _ => 0) p s
         ⟨⟨V', rd', fun q => s.g.held q + p q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
-          fun q => s.mine q + p q, mt, s.hfTok⟩ := by
+          fun q => s.mine q + p q, mt, s.hfTok, s.callWin⟩ := by
   by_cases hs : small
   · simp only [BigResult, hs, ↓reduceIte] at h
     obtain ⟨rfl, rfl, hsc⟩ := h
@@ -1311,7 +1311,7 @@ theorem BigResult.ownRun_of_discipline {Q : Nat → Prop} {hf : Nat → Nat}
       (∀ b, mt b → s.mineTok b) ∧ (∀ b, s.mineTok b → b ∈ s.g.raw ++ s.g.resv → mt b) ∧
       GRun (OwnStepM A Ψ Q (fun _ => True) hf) env (fun _ => 0) p s
         ⟨⟨V', rd', fun q => s.g.held q + p q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
-          fun q => s.mine q + p q, mt, s.hfTok⟩ :=
+          fun q => s.mine q + p q, mt, s.hfTok, s.callWin⟩ :=
   BigResult.ownRun s h hE hd.inv hidle ht (fun _ _ hc => (hl.1.ok hc).2) fun hs =>
     let ⟨h1, h2, h3, h4⟩ := hd.incDomain_root hl (hshare hs)
     ⟨h1, h2, h3, h4, hQ hs⟩
@@ -1381,7 +1381,7 @@ theorem ReleaseClosure.ownRunIdle {Q : Nat → Prop} {hf : Nat → Nat}
       (fun q => o.2.refs.count q) s
       ⟨⟨V', rd', fun q => s.g.held q + o.2.refs.count q - single f q, s.g.L ++ K, s.g.D, s.g.dels,
         s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, fun q => s.mine q + o.2.refs.count q - single f q, s.mineTok,
-        s.hfTok⟩ := by
+        s.hfTok, s.callWin⟩ := by
   have hinv := hd.inv
   have hsrc := hd.noSrc_of_mine hf1
   have hst0 : ∀ x, s.g.L.count (.stale f x) = 0 := fun x =>
@@ -1401,7 +1401,7 @@ theorem ReleaseClosure.ownRunIdle {Q : Nat → Prop} {hf : Nat → Nat}
             s.g.L.count (.stale f q)) - single f q, s.g.L.filter fun x => x.src ≠ some f, s.g.D,
           s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
           fun q => s.mine q + ((ObjBody.closure fn ar fixed).refs.count q -
-            s.g.L.count (.stale f q)) - single f q, s.mineTok, s.hfTok⟩ :=
+            s.g.L.count (.stale f q)) - single f q, s.mineTok, s.hfTok, s.callWin⟩ :=
       OwnPrimStep.ownStep ⟨⟨.freeObject hpre ho hif, rfl, rfl, hG, rfl, rfl, rfl, rfl, rfl⟩,
         fun x ox hq hx _ => by
           have hxf : x ≠ f := fun e => hQf (e ▸ hq)
@@ -1431,7 +1431,7 @@ theorem ReleaseClosure.ownRunIdle {Q : Nat → Prop} {hf : Nat → Nat}
     have hV₂ : V₂.heap = s.g.V.heap.incEach refs := by rw [hinc.1]; rfl
     have hB₂ : V₂.blocks = s.g.V.blocks := by rw [hinc.1]
     let s₁ : RunState := ⟨⟨V₂, rd₂, fun q => s.g.held q + refs.count q, s.g.L ++ K, s.g.D,
-      s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, fun q => s.mine q + refs.count q, s.mineTok, s.hfTok⟩
+      s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, fun q => s.mine q + refs.count q, s.mineTok, s.hfTok, s.callWin⟩
     have hd₁ : Discipline Q hf s₁ := ((hrun₁.ofIdle.anyM.ofOwn (env := OtherStep A Ψ Q hf)).call hd).1
     have hl₁ : s₁.Laid A hf := (hrun₁.ofIdle.anyM.ofOwn (env := OtherStep A Ψ Q hf)).laid hd hl
     have hdom : DropPreGlobal A s₁.g.held s₁.mine s₁.g.L s₁.g.D f s₁.g.V s₁.g.rd := by
@@ -1475,7 +1475,7 @@ theorem ReleaseClosure.ownRunIdle {Q : Nat → Prop} {hf : Nat → Nat}
           exact hxr hm
     have hown : OwnStepM A Ψ Q (fun _ => True) hf (single f) (fun _ => 0) s₁
         ⟨⟨V', rd', fun q => s₁.g.held q + 0 - single f q, s₁.g.L ++ L₂, s₁.g.D, s₁.g.dels,
-          s₁.g.raw, s₁.g.resv, s₁.g.marks, s₁.g.pend⟩, fun q => s₁.mine q + 0 - single f q, s₁.mineTok, s₁.hfTok⟩ :=
+          s₁.g.raw, s₁.g.resv, s₁.g.marks, s₁.g.pend⟩, fun q => s₁.mine q + 0 - single f q, s₁.mineTok, s₁.hfTok, s₁.callWin⟩ :=
       OwnPrimStep.ownStep ⟨⟨.decRef hdom hdec hL₂ hS, rfl, rfl, by simpa [GState.Inv] using hG,
         rfl, rfl, rfl, rfl, rfl⟩, fun x ox hq hx hpos => hst₂ x ox hq hx hpos, hc₁, rfl,
         fun h0 => absurd (h0 f) (by simp), rfl, rfl, hidle⟩
@@ -1501,7 +1501,7 @@ theorem ReleaseClosure.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       (fun q => o.2.refs.count q) s
       ⟨⟨V', rd', fun q => s.g.held q + o.2.refs.count q - single f q, s.g.L ++ K, s.g.D, s.g.dels,
         s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, fun q => s.mine q + o.2.refs.count q - single f q, s.mineTok,
-        s.hfTok⟩ :=
+        s.hfTok, s.callWin⟩ :=
   let ⟨o, ho, hoa, K, hK, hr⟩ := ReleaseClosure.ownRunIdle (Ψ := Ψ) (env := env) s h hd hl hidle hf1 hex hsh
   ⟨o, ho, hoa, K, hK, hr.ofIdle⟩
 
@@ -1521,12 +1521,12 @@ theorem OwnStep.decRefRun_skipsIdle {Q : Nat → Prop} {hf : Nat → Nat}
       GRun (fun c p s s' => OwnStepM A Ψ Q Qm hf c p s s' ∧ s.g.CallIdle ∧ s'.g.CallIdle) env
         (single f) (fun _ => 0) s
       ⟨⟨V', rd', fun q => s.g.held q - single f q, s.g.L ++ L₂, s.g.D, s.g.dels, s.g.raw, s.g.resv,
-        s.g.marks, s.g.pend⟩, fun q => s.mine q - single f q, s.mineTok, s.hfTok⟩ := by
+        s.g.marks, s.g.pend⟩, fun q => s.mine q - single f q, s.mineTok, s.hfTok, s.callWin⟩ := by
   obtain ⟨L₂, hS, hL₂, hG, -⟩ := hdom.decRef_skips hdec
   refine ⟨L₂, hS, fun {Qm env} => ?_⟩
   have hown : OwnStepM A Ψ Q Qm hf (single f) (fun _ => 0) s
       ⟨⟨V', rd', fun q => s.g.held q + 0 - single f q, s.g.L ++ L₂, s.g.D, s.g.dels,
-        s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, fun q => s.mine q + 0 - single f q, s.mineTok, s.hfTok⟩ :=
+        s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, fun q => s.mine q + 0 - single f q, s.mineTok, s.hfTok, s.callWin⟩ :=
     OwnPrimStep.ownStep ⟨⟨.decRef hdom hdec hL₂ hS, rfl, rfl, by simpa [GState.Inv] using hG,
       rfl, rfl, rfl, rfl, rfl⟩, hst, single_le_of_one_le hf1, rfl,
       fun h0 => absurd (h0 f) (by simp), rfl, rfl, hidle⟩
@@ -1543,7 +1543,7 @@ theorem OwnStep.decRefRun_skips {Q : Nat → Prop} {hf : Nat → Nat}
       {env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop},
       GRun (OwnStepM A Ψ Q Qm hf) env (single f) (fun _ => 0) s
       ⟨⟨V', rd', fun q => s.g.held q - single f q, s.g.L ++ L₂, s.g.D, s.g.dels, s.g.raw, s.g.resv,
-        s.g.marks, s.g.pend⟩, fun q => s.mine q - single f q, s.mineTok, s.hfTok⟩ :=
+        s.g.marks, s.g.pend⟩, fun q => s.mine q - single f q, s.mineTok, s.hfTok, s.callWin⟩ :=
   let ⟨L₂, hS, h⟩ := OwnStep.decRefRun_skipsIdle (Ψ := Ψ) (Q := Q) (hf := hf) s hdom hdec hf1 hst hidle
   ⟨L₂, hS, fun {Qm env} => (h (Qm := Qm) (env := env)).ofIdle⟩
 
@@ -1559,7 +1559,7 @@ theorem OwnStep.decRefRun {Q : Nat → Prop} {hf : Nat → Nat}
     (hidle : s.g.CallIdle) :
     ∃ L', GRun (OwnStepM A Ψ Q (fun _ => True) hf) env (single f) (fun _ => 0) s
       ⟨⟨V', rd', fun q => s.g.held q - single f q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
-        fun q => s.mine q - single f q, s.mineTok, s.hfTok⟩ :=
+        fun q => s.mine q - single f q, s.mineTok, s.hfTok, s.callWin⟩ :=
   let ⟨_, _, h⟩ := OwnStep.decRefRun_skips (Q := Q) (hf := hf) s hdom hdec hf1 hst hidle
   ⟨_, h⟩
 
@@ -1581,7 +1581,7 @@ theorem OwnStep.retireRunIdle {Q : Nat → Prop} {hf : Nat → Nat} {X : Nat →
         s.g.L, s.g.D, s.g.dels, (f, o.extent) :: s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
         fun q => s.mine q + o.2.refs.count q - single f q,
         fun b => (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ (f, o.extent) :: s.g.raw ++ s.g.resv,
-        s.hfTok⟩ := by
+        s.hfTok, s.callWin⟩ := by
   have hnp := (hl.retire ho hb).2
   have hh := hd.held_ge f
   refine .own ⟨.alloc (.retire ho hrc (by omega) hb hso (hd.noSrc_of_mine hf1) rfl rfl rfl rfl rfl
@@ -1609,7 +1609,7 @@ theorem OwnStep.retireRun {Q : Nat → Prop} {hf : Nat → Nat} {X : Nat → Pro
         s.g.L, s.g.D, s.g.dels, (f, o.extent) :: s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
         fun q => s.mine q + o.2.refs.count q - single f q,
         fun b => (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ (f, o.extent) :: s.g.raw ++ s.g.resv,
-        s.hfTok⟩ :=
+        s.hfTok, s.callWin⟩ :=
   (OwnStep.retireRunIdle (Ψ := Ψ) (env := env) s hd hl ht ho hrc hb hso hf1 hQf hobj hidle).ofIdle
 
 /-- The skips `OverCall` of `f` records from the heap `H` to `H'`,
@@ -1664,7 +1664,7 @@ theorem OverCall.ownRunIdle {Q : Nat → Prop} {hf : Nat → Nat}
         (fun q => (ObjBody.closure fn ar fixed).refs.count q) s
         ⟨⟨V₀, rd₀, fun q => s.g.held q + (ObjBody.closure fn ar fixed).refs.count q - c q, L',
           s.g.D, s.g.dels, raw', s.g.resv, s.g.marks, s.g.pend⟩,
-          fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - c q, mt, s.hfTok⟩ := by
+          fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - c q, mt, s.hfTok, s.callWin⟩ := by
   unfold OverCall at h
   cases rf with
   | true =>
@@ -1731,7 +1731,7 @@ theorem OverCall.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       GRun (OwnStepM A Ψ Q (fun _ => True) hf) env c (fun q => (ObjBody.closure fn ar fixed).refs.count q) s
         ⟨⟨V₀, rd₀, fun q => s.g.held q + (ObjBody.closure fn ar fixed).refs.count q - c q, L',
           s.g.D, s.g.dels, raw', s.g.resv, s.g.marks, s.g.pend⟩,
-          fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - c q, mt, s.hfTok⟩ :=
+          fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - c q, mt, s.hfTok, s.callWin⟩ :=
   let ⟨c, L', raw', mt, hc, hK, hr, hm, h⟩ := OverCall.ownRunIdle (Ψ := Ψ) (env := env) s h ho hd hf1 hl ht hidle hQf hex hws hdrop
   ⟨c, L', raw', mt, hc, hK, hr, hm, h.ofIdle⟩
 
@@ -1763,7 +1763,7 @@ theorem OverReturn.ownRunIdle {Q : Nat → Prop} {hf : Nat → Nat}
       (¬ (rf = false ∧ hdr.rc ≠ 1) → L' = s.g.L) ∧
       GRun (fun c p u u' => OwnStepM A Ψ Q (fun _ => True) hf c p u u' ∧ u.g.CallIdle ∧ u'.g.CallIdle) env c (fun _ => 0) s
         ⟨⟨V', rd', fun q => s.g.held q - c q, L', s.g.D, s.g.dels, raw', resv', s.g.marks, s.g.pend⟩,
-          fun q => s.mine q - c q, mt, s.hfTok⟩ := by
+          fun q => s.mine q - c q, mt, s.hfTok, s.callWin⟩ := by
   unfold OverReturn at h
   cases rf with
   | true =>
@@ -1818,7 +1818,7 @@ theorem OverReturn.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       (¬ (rf = false ∧ hdr.rc ≠ 1) → L' = s.g.L) ∧
       GRun (OwnStepM A Ψ Q (fun _ => True) hf) env c (fun _ => 0) s
         ⟨⟨V', rd', fun q => s.g.held q - c q, L', s.g.D, s.g.dels, raw', resv', s.g.marks, s.g.pend⟩,
-          fun q => s.mine q - c q, mt, s.hfTok⟩ :=
+          fun q => s.mine q - c q, mt, s.hfTok, s.callWin⟩ :=
   let ⟨c, L', raw', resv', mt, hc, hr, hL, hL', h⟩ := OverReturn.ownRunIdle (Ψ := Ψ) (Q := Q) (env := env) s h hl ht hidle htok hsh
   ⟨c, L', raw', resv', mt, hc, hr, hL, hL', h.ofIdle⟩
 
@@ -1828,10 +1828,10 @@ theorem OverReturn.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
 theorem GRun.congrEnd {own env : (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop}
     {c p : Nat → Nat} {s : RunState} {V : AllocView} {rd : ByteReader} {held held' mine mine' : Nat → Nat}
     {L : List InFlight} {D : List Nat} {dels : List DelRun} {raw resv : List (Nat × Nat)}
-    {marks : List Marking} {pend : List PendingOp} {mt ht : Nat × Nat → Prop}
-    (h : GRun own env c p s ⟨⟨V, rd, held, L, D, dels, raw, resv, marks, pend⟩, mine, mt, ht⟩)
+    {marks : List Marking} {pend : List PendingOp} {mt ht : Nat × Nat → Prop} {cw : Option Nat}
+    (h : GRun own env c p s ⟨⟨V, rd, held, L, D, dels, raw, resv, marks, pend⟩, mine, mt, ht, cw⟩)
     (hh : ∀ q, held q = held' q) (hm : ∀ q, mine q = mine' q) :
-    GRun own env c p s ⟨⟨V, rd, held', L, D, dels, raw, resv, marks, pend⟩, mine', mt, ht⟩ := by
+    GRun own env c p s ⟨⟨V, rd, held', L, D, dels, raw, resv, marks, pend⟩, mine', mt, ht, cw⟩ := by
   rw [← funext hh, ← funext hm]; exact h
 
 /-- **Along a run of the call's own steps**, from a state of the
@@ -1881,7 +1881,7 @@ theorem DecodeDecimalLit.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
         (fun q => k q + if IsScalar r then 0 else single r q) s
         ⟨⟨V', rd', fun q => s.g.held q + (if IsScalar r then 0 else single r q) - single a q, L',
           s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
-          fun q => s.mine q + (if IsScalar r then 0 else single r q) - single a q, mt, s.hfTok⟩ := by
+          fun q => s.mine q + (if IsScalar r then 0 else single r q) - single a q, mt, s.hfTok, s.callWin⟩ := by
   have hca := single_le_of_one_le ha1
   have hha : ∀ q, single a q ≤ s.g.held q := fun q => by have := hd.held_ge q; have := hca q; omega
   obtain ⟨str, hstr, hm⟩ := h
@@ -1925,7 +1925,7 @@ theorem DecodeDecimalLit.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
     obtain ⟨L₂, r₂⟩ := OwnStep.decRefRun (Ψ := Ψ) (Q := Q) (hf := hf) (env := fun _ _ _ _ => False) s₁
       hdom hdec ha1 (hst _ _ _ hdec) hidle
     let s₂ : RunState := ⟨⟨V₁, rd₁, fun q => s.g.held q - single a q, L₂, s.g.D, s.g.dels, s.g.raw,
-      s.g.resv, s.g.marks, s.g.pend⟩, fun q => s.mine q - single a q, s.mineTok, s.hfTok⟩
+      s.g.resv, s.g.marks, s.g.pend⟩, fun q => s.mine q - single a q, s.mineTok, s.hfTok, s.callWin⟩
     obtain ⟨hd₂, hl₂, ht₂, hext₂⟩ := r₂.anyM (Ψ := Ψ).ownFacts (Ψ := Ψ) hd₁ hl₁ ht₁
     obtain ⟨p, L₃, mt₃, hsm, hbg, hmt₁, hmt₂, r₃⟩ := BigResult.ownRun (Ψ := Ψ) (Q := Q) (hf := hf)
       (env := fun _ _ _ _ => False) (share := []) s₂ hres
@@ -1942,7 +1942,7 @@ theorem DecodeDecimalLit.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
       hd₂.inv hidle ht₂ hext₂
       (fun h => absurd h.1 (by simp))
     let s₃ : RunState := ⟨⟨V₂, rd₂, fun q => s₂.g.held q + p q, L₃, s.g.D, s.g.dels, s.g.raw,
-      s.g.resv, s.g.marks, s.g.pend⟩, fun q => s₂.mine q + p q, mt₃, s.hfTok⟩
+      s.g.resv, s.g.marks, s.g.pend⟩, fun q => s₂.mine q + p q, mt₃, s.hfTok, s.callWin⟩
     obtain ⟨hd₃, -, ht₃, hext₃⟩ := r₃.anyM (Ψ := Ψ).ownFacts (Ψ := Ψ) hd₂ hl₂ ht₂
     have hrefs : ∀ c, (ctorObj 1 [w]).2.refs.count c = if IsScalar w then 0 else single w c :=
       fun c => by
@@ -2346,7 +2346,7 @@ theorem OwnStep.allocInitRunIdle {Q : Nat → Prop} {hf : Nat → Nat}
       GRun (fun c p u u' => OwnStepM A Ψ Q (fun _ => True) hf c p u u' ∧ u.g.CallIdle ∧ u'.g.CallIdle) env
         (fun _ => 0) (fun _ => 0) s
         ⟨⟨⟨s.g.V.heap, (r, n) :: s.g.V.pending, s.g.V.blocks⟩, rd₁, s.g.held, s.g.L, s.g.D,
-          s.g.dels, (r, n) :: s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, s.mine, mt, s.hfTok⟩ := by
+          s.g.dels, (r, n) :: s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, s.mine, mt, s.hfTok, s.callWin⟩ := by
   obtain ⟨hn, hF, hok, hap⟩ := hfb
   have hnot : (r, n) ∉ s.g.raw ++ s.g.resv := fun hm => by
     rcases hap.2.1 _ (ht.2.1 _ hm) with e | e <;> simp at e <;> omega
@@ -2356,7 +2356,7 @@ theorem OwnStep.allocInitRunIdle {Q : Nat → Prop} {hf : Nat → Nat}
   let V₂ : AllocView := { s.g.V with pending := (r, n) :: s.g.V.pending }
   let m₂ : Nat × Nat → Prop := fun b =>
     (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ (r, n) :: s.g.raw ++ s.g.resv
-  let s₂ : RunState := ⟨{ s.g with V := V₂, raw := (r, n) :: s.g.raw }, s.mine, m₂, s.hfTok⟩
+  let s₂ : RunState := ⟨{ s.g with V := V₂, raw := (r, n) :: s.g.raw }, s.mine, m₂, s.hfTok, s.callWin⟩
   have hm₂ : s₂.mineTok (r, n) := ⟨.inr hnot, List.mem_cons_self⟩
   refine ⟨fun b => (m₂ b ∨ b ∉ s₂.g.raw ++ s₂.g.resv) ∧ b ∈ s₂.g.raw ++ s₂.g.resv, fun b =>
     ⟨fun ⟨h, hb⟩ => h.elim id (fun h => absurd hb h), fun h => ⟨.inl h, h.2⟩⟩, ?_⟩
@@ -2369,7 +2369,7 @@ theorem OwnStep.allocInitRunIdle {Q : Nat → Prop} {hf : Nat → Nat}
       (fun _ _ _ _ _ => rfl) rfl hidle rfl
   have st₃ : OwnStepM A Ψ Q (fun _ => True) hf (fun _ => 0) (fun _ => 0) s₂
       ⟨{ s.g with V := V₂, rd := rd₁, raw := (r, n) :: s.g.raw }, s.mine,
-        fun b => (m₂ b ∨ b ∉ s₂.g.raw ++ s₂.g.resv) ∧ b ∈ s₂.g.raw ++ s₂.g.resv, s.hfTok⟩ :=
+        fun b => (m₂ b ∨ b ∉ s₂.g.raw ++ s₂.g.resv) ∧ b ∈ s₂.g.raw ++ s₂.g.resv, s.hfTok, s.callWin⟩ :=
     .alloc (.init (p := r) (n := n) (q := r) (m := n) List.mem_cons_self
         List.mem_cons_self (Nat.le_refl _) (Nat.le_refl _) rfl hw rfl rfl rfl rfl rfl rfl)
       (fun _ => Nat.zero_le _) (funext fun _ => rfl)
@@ -2394,7 +2394,7 @@ theorem OwnStep.allocInitRun {Q : Nat → Prop} {hf : Nat → Nat}
       (∀ b, mt b ↔ (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ (r, n) :: s.g.raw ++ s.g.resv) ∧
       GRun (OwnStepM A Ψ Q (fun _ => True) hf) env (fun _ => 0) (fun _ => 0) s
         ⟨⟨⟨s.g.V.heap, (r, n) :: s.g.V.pending, s.g.V.blocks⟩, rd₁, s.g.held, s.g.L, s.g.D,
-          s.g.dels, (r, n) :: s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, s.mine, mt, s.hfTok⟩ :=
+          s.g.dels, (r, n) :: s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩, s.mine, mt, s.hfTok, s.callWin⟩ :=
   let ⟨mt, hmt, h⟩ := OwnStep.allocInitRunIdle (Ψ := Ψ) (Q := Q) (hf := hf) (env := env) s hE hmx ht hidle hfb hw
   ⟨mt, hmt, h.ofIdle⟩
 
@@ -2415,7 +2415,7 @@ theorem OwnStep.adoptRunIdle {Q : Nat → Prop} {hf : Nat → Nat}
         s.g.dels, s.g.raw.erase (r, o.extent), s.g.resv, s.g.marks, s.g.pend⟩,
         fun q => s.mine q + single r q - o.2.refs.count q,
         fun b => (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ s.g.raw.erase (r, o.extent) ++ s.g.resv,
-        s.hfTok⟩ := by
+        s.hfTok, s.callWin⟩ := by
   have hpend : (r, o.extent) ∈ s.g.V.pending := by rw [hV]; exact List.mem_cons_self
   have hr0' : s.g.V.heap r = Option.none := by rw [hV]; exact hr0
   refine .own ⟨.alloc (.adopt hraw hpend hr0' hobj.2.1 hrc hrh
@@ -2447,7 +2447,7 @@ theorem OwnStep.adoptRun {Q : Nat → Prop} {hf : Nat → Nat}
         s.g.dels, s.g.raw.erase (r, o.extent), s.g.resv, s.g.marks, s.g.pend⟩,
         fun q => s.mine q + single r q - o.2.refs.count q,
         fun b => (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ s.g.raw.erase (r, o.extent) ++ s.g.resv,
-        s.hfTok⟩ :=
+        s.hfTok, s.callWin⟩ :=
   (OwnStep.adoptRunIdle (Ψ := Ψ) (Q := Q) (hf := hf) (env := env) s hV hraw hmt hr0 hobj hz hrc hah hrefs hrh hidle).ofIdle
 
 /-! A release reads and writes no byte of a range apart from every
@@ -2568,7 +2568,7 @@ theorem OwnStep.initRunIdle {Q : Nat → Prop} {hf : Nat → Nat}
     GRun (fun c p u u' => OwnStepM A Ψ Q (fun _ => True) hf c p u u' ∧ u.g.CallIdle ∧ u'.g.CallIdle) env
       (fun _ => 0) (fun _ => 0) s
       ⟨{ s.g with rd := rd' }, s.mine,
-        fun b => (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ s.g.raw ++ s.g.resv, s.hfTok⟩ :=
+        fun b => (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ s.g.raw ++ s.g.resv, s.hfTok, s.callWin⟩ :=
   (GRun.own ⟨.alloc (.init hraw hpend h1 h2 rfl hw rfl rfl rfl rfl rfl rfl)
       (fun _ => Nat.zero_le _) (funext fun _ => rfl)
       (fun b hb hnm => by
@@ -2588,7 +2588,7 @@ theorem OwnStep.initRun {Q : Nat → Prop} {hf : Nat → Nat}
     (hidle : s.g.CallIdle) :
     GRun (OwnStepM A Ψ Q (fun _ => True) hf) env (fun _ => 0) (fun _ => 0) s
       ⟨{ s.g with rd := rd' }, s.mine,
-        fun b => (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ s.g.raw ++ s.g.resv, s.hfTok⟩ :=
+        fun b => (s.mineTok b ∨ b ∉ s.g.raw ++ s.g.resv) ∧ b ∈ s.g.raw ++ s.g.resv, s.hfTok, s.callWin⟩ :=
   (OwnStep.initRunIdle (Ψ := Ψ) (Q := Q) (hf := hf) (env := env) s hraw hpend hmt h1 h2 hw hap hidle).ofIdle
 
 /-- **`fix_args` as the call's own steps, in the runtime's order**
@@ -2641,7 +2641,7 @@ theorem FixArgs.ownRunIdle {Q : Nat → Prop} {hf : Nat → Nat}
           (fun q => argRefs fixed q + single r q) s
           ⟨⟨V', rd', fun q => s.g.held q + single r q - single f q - argRefs args q, s.g.L ++ K, s.g.D,
             s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
-            fun q => s.mine q + single r q - single f q - argRefs args q, mt, s.hfTok⟩ := by
+            fun q => s.mine q + single r q - single f q - argRefs args q, mt, s.hfTok, s.callWin⟩ := by
   obtain ⟨hdr, fn, ar, fixed, ho, hfb, rd₁, hw, hobj, hrc⟩ := h
   refine ⟨hdr, fn, ar, fixed, ho, ?_⟩
   have hf1 : 1 ≤ s.mine f := by have := hargs f; simp at this; omega
@@ -2713,7 +2713,7 @@ theorem FixArgs.ownRunIdle {Q : Nat → Prop} {hf : Nat → Nat}
       fun x => if pA ≤ x ∧ x < pA + mA then rdA x else rd' x,
       fun q => s.g.held q + (ObjBody.closure fn ar fixed).refs.count q - single f q, s.g.L ++ K, s.g.D,
       s.g.dels, (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
-      fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - single f q, mt₂, s.hfTok⟩
+      fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - single f q, mt₂, s.hfTok, s.callWin⟩
     List.mem_cons_self List.mem_cons_self hmt₂r (by simp only [pA]; omega)
     (by simp only [pA, mA]; omega)
     (fun x hx => by show rd' x = if pA ≤ x ∧ x < pA + mA then rdA x else rd' x; rw [iteF (by omega)])
@@ -2735,7 +2735,7 @@ theorem FixArgs.ownRunIdle {Q : Nat → Prop} {hf : Nat → Nat}
     ⟨⟨{ U' with pending := (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: U'.pending }, rd',
       fun q => s.g.held q + (ObjBody.closure fn ar fixed).refs.count q - single f q, s.g.L ++ K, s.g.D,
       s.g.dels, (r, (fixArgsObj fn ar (fixed ++ args)).extent) :: s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
-      fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - single f q, mt₃, s.hfTok⟩
+      fun q => s.mine q + (ObjBody.closure fn ar fixed).refs.count q - single f q, mt₃, s.hfTok, s.callWin⟩
     rfl List.mem_cons_self ⟨.inl hmt₂r, List.mem_cons_self⟩ hr'
     (hobj.frame hag) (ZeroPadded.of_not_ctor fun _ _ h => by simp [fixArgsObj] at h) rfl ⟨rfl, rfl⟩
     (fun q => by
@@ -2804,7 +2804,7 @@ theorem FixArgs.ownRun {Q : Nat → Prop} {hf : Nat → Nat}
           (fun q => argRefs fixed q + single r q) s
           ⟨⟨V', rd', fun q => s.g.held q + single r q - single f q - argRefs args q, s.g.L ++ K, s.g.D,
             s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
-            fun q => s.mine q + single r q - single f q - argRefs args q, mt, s.hfTok⟩ :=
+            fun q => s.mine q + single r q - single f q - argRefs args q, mt, s.hfTok, s.callWin⟩ :=
   let ⟨hdr, fn, ar, fixed, ho, K, mt, hK, hmt, h⟩ := FixArgs.ownRunIdle (Ψ := Ψ) (env := env) s h hE hd hl ht hidle hargs hrel
   ⟨hdr, fn, ar, fixed, ho, K, mt, hK, hmt, h.mono (fun _ _ _ _ h => ⟨h.1.1, h.2⟩) (fun _ _ _ _ h => h)⟩
 

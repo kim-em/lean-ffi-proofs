@@ -673,7 +673,12 @@ inductive PhaseRD where
 
 /-- **The frame every own deletion edge keeps** (trusted, docs/TRUST.md;
 OP3-5-DEL): the operations in flight, the raw and reserved blocks, the
-call's references and tokens; the markings as `EnvStepP.del` leaves them. -/
+call's references and tokens, and its get window token, kept and closed
+(`callWin`, `noWin`; `RunState.callWin`, GETWIN-2: the deleting thread runs
+`lean_dec_ref_cold`'s free loop, src/runtime/object.cpp:478-484 at the pin
+4b0b4e96, and `lean_del_core`, 433-444, not `lean_st_ref_get`, whose window
+runs only the saved word's increment: docs/TRUST.md, the get-window row);
+the markings as `EnvStepP.del` leaves them. -/
 structure DelOwnFrame (s s₁ : RunState) : Prop where
   pend : s₁.g.pend = s.g.pend
   raw : s₁.g.raw = s.g.raw
@@ -682,11 +687,15 @@ structure DelOwnFrame (s s₁ : RunState) : Prop where
   mine : s₁.mine = s.mine
   mineTok : s₁.mineTok = s.mineTok
   hfTok : s₁.hfTok = s.hfTok
+  callWin : s₁.callWin = s.callWin
+  noWin : s.callWin = none
 
 /-- **The call's final landing, started as a deletion** (trusted,
 docs/TRUST.md; OP3-5-DEL): `OwnRel.final`'s record, object at `-1` and
 no marking of the call's (`GState.CallIdle`), the labelled start `DelStepAt A (.start tid a)`, the record
-consumed (the operations in flight less it), and the rest of the frame.
+consumed (the operations in flight less it), and the rest of the frame,
+the call's get window token kept and closed (`callWin`, `noWin`;
+`DelOwnFrame`'s reason).
 The deletion consumes the record's reference (`single a`). -/
 inductive OwnDelStart (A : AddrProfile) (tid a : Nat) :
     (Nat → Nat) → (Nat → Nat) → RunState → RunState → Prop
@@ -697,7 +706,8 @@ inductive OwnDelStart (A : AddrProfile) (tid a : Nat) :
       (marks : s₁.g.marks = s.g.marks.map (Marking.unmark s₁.g.D))
       (raw : s₁.g.raw = s.g.raw) (resv : s₁.g.resv = s.g.resv)
       (pend : s₁.g.pend = s.g.pend.erase (.release tid a))
-      (mine : s₁.mine = s.mine) (mineTok : s₁.mineTok = s.mineTok) (hfTok : s₁.hfTok = s.hfTok) :
+      (mine : s₁.mine = s.mine) (mineTok : s₁.mineTok = s.mineTok) (hfTok : s₁.hfTok = s.hfTok)
+      (callWin : s₁.callWin = s.callWin) (noWin : s.callWin = none) :
       OwnDelStart A tid a (single a) (fun _ => 0) s s₁
 
 /-- **The call's deletion step** (trusted, docs/TRUST.md; OP3-5-DEL): a
@@ -727,6 +737,19 @@ def OwnE_RD (A : AddrProfile) (Ψ : RetPolicy) (Q₀ Q : Nat → Prop) (tid : Na
     OwnDelLoop A tid i act s s₁) ∨
   (∃ a i, φ = .del a i ∧ φ₁ = .base .idle ∧ c = (fun _ => 0) ∧ p = (fun _ => 0) ∧
     OwnDelFinish A tid i s s₁)
+
+/-- **An own deletion edge has no window of the call's at either end**
+(GETWIN-2): `OwnDelStart`'s `noWin`, with its frame `callWin`. -/
+theorem OwnDelStart.callWin_none {tid a : Nat} {c p : Nat → Nat} {s s₁ : RunState}
+    (h : OwnDelStart A tid a c p s s₁) : s.callWin = none ∧ s₁.callWin = none := by
+  cases h with
+  | start _ _ _ _ _ _ _ _ _ _ _ _ callWin noWin => exact ⟨noWin, callWin.trans noWin⟩
+
+/-- `OwnDelStart.callWin_none` for a loop step or the exit (`DelOwnFrame`'s
+`noWin`, with its frame `callWin`). -/
+theorem DelOwnFrame.callWin_none {s s₁ : RunState} (h : DelOwnFrame s s₁) :
+    s.callWin = none ∧ s₁.callWin = none :=
+  ⟨h.noWin, h.callWin.trans h.noWin⟩
 
 /-! ## Another thread's edits to the deletion list -/
 
@@ -913,8 +936,9 @@ theorem DelChecksAgree.of_current {tid a : Nat} {s sB : RunState} {tr : List (De
 
 /-- **What the split deletion and the atomic landing agree on** (not
 trusted): the abstract heap and view, `held`, `D`, `dels`, `raw`, `resv`,
-`marks`, `pend`, the call's references and tokens; the ledger up to
-`List.Perm`; the bytes are not compared. -/
+`marks`, `pend`, the call's references and tokens and its get window token
+(`RunState.callWin`); the ledger up to `List.Perm`; the bytes are not
+compared. -/
 structure DelSameResult (sA sB : RunState) : Prop where
   V : sA.g.V = sB.g.V
   held : sA.g.held = sB.g.held
@@ -927,6 +951,7 @@ structure DelSameResult (sA sB : RunState) : Prop where
   mine : sA.mine = sB.mine
   mineTok : sA.mineTok = sB.mineTok
   hfTok : sA.hfTok = sB.hfTok
+  callWin : sA.callWin = sB.callWin
   L : sB.g.L.Perm sA.g.L
 
 /-! ## The call's run against the deletion loop (not trusted) -/
@@ -1934,11 +1959,11 @@ theorem OwnDelLoopRun.frame {tid a N : Nat} {H₀ : LeanHeap} {F : List Nat} {b 
         sE.g.V.blocks = b.g.V.blocks.filter (fun q => q.1 ∉ Fd') ∧ sE.g.marks = b.g.marks ∧
         sE.g.held = s.g.held ∧ sE.g.pend = s.g.pend ∧ sE.g.raw = s.g.raw ∧
         sE.g.resv = s.g.resv ∧ sE.mine = s.mine ∧ sE.mineTok = s.mineTok ∧
-        sE.hfTok = s.hfTok := by
+        sE.hfTok = s.hfTok ∧ sE.callWin = s.callWin := by
   induction h with
   | nil =>
     intro Fd r X hI hdl hD hX hpe hbl hmk
-    exact ⟨Fd, r, X, hI, hdl, hD, hX, hpe, hbl, hmk, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    exact ⟨Fd, r, X, hI, hdl, hD, hX, hpe, hbl, hmk, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   | @cons s s₁ sE act tr hl _ ih =>
     intro Fd r X hI hdl hD hX hpe hbl hmk
     obtain ⟨Fd₁, r₁, hI₁, -⟩ := hl.runInv hI hL
@@ -1980,11 +2005,11 @@ theorem OwnDelLoopRun.frame {tid a N : Nat} {H₀ : LeanHeap} {F : List Nat} {b 
         rcases List.mem_append.mp hyD with hyX | hyb
         · exact (hm m hm' y hy).2 (hsub y (hX₁.mem_iff.mp hyX))
         · exact (hm m hm' y hy).1 hyb
-    obtain ⟨Fd', r', X', h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14⟩ :=
+    obtain ⟨Fd', r', X', h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15⟩ :=
       ih hI₁ hdl' hD₁ hX₁ (hpe₁.trans hpe) hbl₁ hmk₁
     exact ⟨Fd', r', X', h1, h2, h3, h4, h5, h6, h7, h8.trans hheld, h9.trans hfr.pend,
       h10.trans hfr.raw, h11.trans hfr.resv, h12.trans hfr.mine, h13.trans hfr.mineTok,
-      h14.trans hfr.hfTok⟩
+      h14.trans hfr.hfTok, h15.trans hfr.callWin⟩
 
 /-- **The own-only run reaches the atomic landing's result, up to the
 ledger** (not trusted): from the state `s` at which the call's final
@@ -2011,22 +2036,23 @@ theorem OwnDelRunOnly.frame {hf : Nat → Nat} {W : List Nat} {c p : Nat → Nat
     (hmR : ∀ x, OwnedReach s.g.V.heap s.g.L (fun _ => True) (· = a) x → ¬ s.g.Marked x)
     (hL : sB.g.L.Perm sA.g.L) : DelSameResult sA sB := by
   obtain ⟨F, H', hD, hVA, hled, hheldA, hDA, hdlA, hrawA, hresvA, hmkA, hpendA, hmineA, hmtA,
-      hhtA⟩ : ∃ F H', Deletion s.g.V.heap a F H' ∧
+      hhtA, hcwA⟩ : ∃ F H', Deletion s.g.V.heap a F H' ∧
       sA.g.V = { s.g.V with heap := H', blocks := s.g.V.blocks.filter fun b => b.1 ∉ F } ∧
       DropLedgerOK s.g.L s.g.V.heap a ∧ sA.g.held = (fun q => s.g.held q - single a q) ∧
       sA.g.D = s.g.D ∧ sA.g.dels = s.g.dels ∧ sA.g.raw = s.g.raw ∧ sA.g.resv = s.g.resv ∧
       sA.g.marks = s.g.marks ∧ sA.g.pend = s.g.pend.erase (.release tid a) ∧
-      sA.mine = s.mine ∧ sA.mineTok = s.mineTok ∧ sA.hfTok = s.hfTok := by
+      sA.mine = s.mine ∧ sA.mineTok = s.mineTok ∧ sA.hfTok = s.hfTok ∧
+      sA.callWin = s.callWin := by
     cases hA with
     | @final _ _ _ o L₂ hrec obj rc pre cold skipsAt skips L held inv D dels raw resv marks pend
-        mine idle mineTok hfTok =>
+        mine idle mineTok hfTok callWin =>
       obtain ⟨o', ho', hm⟩ := cold
       rw [obj] at ho'; cases ho'
       have h1 : decRefCold o.1.rc = none := by rw [rc]; decide
       rw [h1] at hm
       obtain ⟨F, H', hD, hV, -⟩ := hm
       exact ⟨F, H', hD, hV, pre.2.2.2.1, held, D, dels, raw, resv, marks, pend, mine, mineTok,
-        hfTok⟩
+        hfTok, callWin⟩
   have hdel := h.deletion hD
   have hreach : ∀ x ∈ F, OwnedReach s.g.V.heap s.g.L (fun _ => True) (· = a) x :=
     fun x hx => DropTouches.ownedReach hled (hD.dropExhausts hx).touches
@@ -2036,17 +2062,18 @@ theorem OwnDelRunOnly.frame {hf : Nat → Nat} {W : List Nat} {c p : Nat → Nat
   | @run s₀ sE _ _ _ tr' hs hl hf => ?_
   obtain ⟨N, hN⟩ := hD.lifo
   have hI₀ := hs.runInv
-  obtain ⟨hV₀, hheld₀, hD₀, hdl₀, hmk₀, hraw₀, hresv₀, hpend₀, hmine₀, hmt₀, hht₀⟩ :
+  obtain ⟨hV₀, hheld₀, hD₀, hdl₀, hmk₀, hraw₀, hresv₀, hpend₀, hmine₀, hmt₀, hht₀, hcw₀⟩ :
       s₀.g.V = s.g.V ∧ s₀.g.held = (fun q => s.g.held q - single a q) ∧ s₀.g.D = a :: s.g.D ∧
       s₀.g.dels = ⟨some (a, 0), [], none⟩ :: s.g.dels ∧
       s₀.g.marks = s.g.marks.map (Marking.unmark s₀.g.D) ∧ s₀.g.raw = s.g.raw ∧
       s₀.g.resv = s.g.resv ∧ s₀.g.pend = s.g.pend.erase (.release tid a) ∧
-      s₀.mine = s.mine ∧ s₀.mineTok = s.mineTok ∧ s₀.hfTok = s.hfTok := by
-    obtain ⟨_, _, _, _, hstep, marks, raw, resv, pend, mine, mineTok, hfTok⟩ := hs
+      s₀.mine = s.mine ∧ s₀.mineTok = s.mineTok ∧ s₀.hfTok = s.hfTok ∧
+      s₀.callWin = s.callWin := by
+    obtain ⟨_, _, _, _, hstep, marks, raw, resv, pend, mine, mineTok, hfTok, callWin⟩ := hs
     generalize single a = c₀ at hstep
     cases hstep with
     | start _ _ _ _ _ _ _ _ _ hV _ _ _ hheld _ hD hdl _ =>
-      exact ⟨hV, hheld, hD, hdl, marks, raw, resv, pend, mine, mineTok, hfTok⟩
+      exact ⟨hV, hheld, hD, hdl, marks, raw, resv, pend, mine, mineTok, hfTok, callWin⟩
   have haF : a ∈ F := hD.root_mem
   have hmk₀' : s₀.g.marks = s.g.marks := by
     rw [hmk₀, hD₀]
@@ -2055,7 +2082,7 @@ theorem OwnDelRunOnly.frame {hf : Nat → Nat} {W : List Nat} {c p : Nat → Nat
       · exact (hm m hm' y hy).2 haF
       · exact (hm m hm' y hy).1 hyb
   obtain ⟨Fd, r, X, hIE, hdlE, hDE, hXE, hpeE, hblE, hmkE, hheldE, hpendE, hrawE, hresvE, hmineE,
-      hmtE, hhtE⟩ := hl.frame hN hD.loopNodup hm (X := [a]) hI₀ hdl₀ (by rw [hD₀]; rfl)
+      hmtE, hhtE, hcwE⟩ := hl.frame hN hD.loopNodup hm (X := [a]) hI₀ hdl₀ (by rw [hD₀]; rfl)
       (List.Perm.of_eq (by simp [DelRun.nodes])) (by rw [hV₀])
       (by rw [hV₀]; exact (List.filter_eq_self.mpr fun _ _ => rfl).symm) hmk₀'
   obtain ⟨hfin, hfr⟩ := hf
@@ -2076,7 +2103,7 @@ theorem OwnDelRunOnly.frame {hf : Nat → Nat} {W : List Nat} {c p : Nat → Nat
   subst hFd
   have hH : H' = sB.g.V.heap := hD.heap_unique hdel.1
   have hDB' : sB.g.D = s.g.D := by rw [hDB, hDE]; rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hL⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hL⟩
   · rw [hVA, hH]
     show (⟨_, _, _⟩ : AllocView) = ⟨sB.g.V.heap, sB.g.V.pending, sB.g.V.blocks⟩
     rw [hVB, hpeE, hblE]
@@ -2091,6 +2118,7 @@ theorem OwnDelRunOnly.frame {hf : Nat → Nat} {W : List Nat} {c p : Nat → Nat
   · rw [hmineA, hfr.mine, hmineE, hmine₀]
   · rw [hmtA, hfr.mineTok, hmtE, hmt₀]
   · rw [hhtA, hfr.hfTok, hhtE, hht₀]
+  · rw [hcwA, hfr.callWin, hcwE, hcw₀]
 
 /-- `OwnDelRunOnly.frame` from the discipline at the landing's state:
 `DisciplineS.markedHidden` keeps the marked objects off the deletion list,

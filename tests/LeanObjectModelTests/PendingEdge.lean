@@ -103,15 +103,15 @@ def P : List PendingOp := [.writer W]
 
 def g₀ : GState := ⟨V₀, readerOf l, heldOf hl, L₀, [], [], [], [], [], P⟩
 
-def s₀ : RunState := ⟨g₀, fun _ => 0, fun _ => False, fun _ => False⟩
+def s₀ : RunState := ⟨g₀, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 def V₁ : AllocView := { V₀ with heap := V₀.heap.set 0x300 (E 9) }
 
-def s₁ : RunState := ⟨{ g₀ with V := V₁, rd := readerOf l₁ }, fun _ => 0, fun _ => False, fun _ => False⟩
+def s₁ : RunState := ⟨{ g₀ with V := V₁, rd := readerOf l₁ }, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 def V₂ : AllocView := { V₁ with heap := V₁.heap.set 0x200 (S 3) }
 
-def s₂ : RunState := ⟨{ g₀ with V := V₂, rd := readerOf l₂ }, fun _ => 0, fun _ => False, fun _ => False⟩
+def s₂ : RunState := ⟨{ g₀ with V := V₂, rd := readerOf l₂ }, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 /-! ## The shape of the run's heaps -/
 
@@ -311,6 +311,7 @@ theorem pendKept_of {s s' : RunState} (hp : s.g.pend = P) (h5 : s.g.V.heap 0x500
 
 /-- The discipline, in every state of the run. -/
 theorem discipline {s : RunState} (hs : St s) (hinv : s.g.Inv) : Discipline Q hf s where
+  noCallLoan _ h := by rw [hs.pend, P, List.mem_singleton] at h; subst h; rfl
   inv := hinv
   markHeld_le := RunState.markHeld_le_of_nil hs.marks fun q => by
     rw [hs.mine, hs.held]; have := hf_le q; simp only; omega
@@ -478,7 +479,7 @@ example : ∀ r c o, InFlight.edgeInc r c ∈ s₀.g.L →
     (funext fun q => by simp [s₀, CallState.entry, argRefs]) fun g hg => .inl (by subst hg; decide)
 
 /-- The same state with the increment left unattributed. -/
-def sU : RunState := ⟨{ g₀ with L := [.incPending 0x40] }, fun _ => 0, fun _ => False, fun _ => False⟩
+def sU : RunState := ⟨{ g₀ with L := [.incPending 0x40] }, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 /-- It is a state of the global invariant, the same count either way
 (`GlobalInv.settleEdge`), -/
@@ -569,7 +570,7 @@ theorem step₁ {Ψ : RetPolicy} : OtherStep A Ψ Q hf (fun _ => 0) (fun _ => 0)
     (fun _ h => by rcases h with h | h <;> cases h), fun _ _ _ _ hne => absurd rfl hne,
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun w hw _ => ?_, rfl, .inl rfl,
-    pendKept_of rfl st₀.shape.at500 st₁.shape.at500 rfl rfl⟩
+    pendKept_of rfl st₀.shape.at500 st₁.shape.at500 rfl rfl, fun _ _ => rfl⟩
   · show 0 + 0 + hf q ≤ heldOf hl q; have := hf_le q; omega
   · rw [GState.markHeld_nil rfl, pendHeld st₁, noInc st₀]
     show 0 + 0 + hf q + 0 + W.parked q + 0 ≤ heldOf hl q; have := hfW_le q; omega
@@ -699,7 +700,7 @@ theorem wf₀ : V₀.WF A (readerOf l) := by
 /-- Another thread's `mi_malloc` of a fresh block, the copier paused. -/
 def sA : RunState :=
   ⟨{ g₀ with V := { V₀ with pending := [(0x600, 16)] }, raw := [(0x600, 16)] }, fun _ => 0,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, none⟩
 
 /-- **The allocation is another thread's step** (`AllocStep.otherStep`), the
 copier's record in flight: the wrapper derives the writer's frame from the
@@ -738,7 +739,7 @@ def lS : List (Nat × Obj) :=
 
 def sS : RunState :=
   ⟨{ g₀ with V := { V₀ with heap := .ofList lS }, L := L₀ ++ [.stale 0x300 0x100] }, fun _ => 0,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, none⟩
 
 /-- The state after the store is count-consistent: the new edge is `stale`. -/
 theorem sS_count : GlobalCount sS.g.V.heap sS.g.held sS.g.L sS.g.D :=
@@ -792,7 +793,7 @@ def l2 : List (Nat × Obj) := l ++ [(0x600, D2)]
 
 def s2 : RunState :=
   ⟨⟨{ V₀ with heap := .ofList l2 }, readerOf l, heldOf (hl ++ [(0x600, 1)]), L₀, [], [], [], [], [],
-    [.writer W, .writer W2]⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+    [.writer W, .writer W2]⟩, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 /-- No object holds a slot to `0x600`. -/
 theorem s2_unref {y : Nat} {o : Obj} (h : s2.g.V.heap y = some o) : o.2.refs.count 0x600 = 0 :=
@@ -837,15 +838,15 @@ entry missing, is no state of the discipline. -/
 
 /-- An entry for `SA`'s edge to the box, `SA` no writer's destination. -/
 example : ¬ PendingEdgesWF hf ⟨{ g₀ with L := [.edgeInc 0x500 0x40] }, fun _ => 0, fun _ => False,
-    fun _ => False⟩ := fun h => absurd (h.ledger 0x500 0x40) (by decide)
+    fun _ => False, none⟩ := fun h => absurd (h.ledger 0x500 0x40) (by decide)
 
 /-- An entry for `R`'s edge to `E`, not the word `R`'s outstanding slot holds. -/
 example : ¬ PendingEdgesWF hf ⟨{ g₀ with L := [.edgeInc 0x100 0x300] }, fun _ => 0, fun _ => False,
-    fun _ => False⟩ := fun h => absurd (h.ledger 0x100 0x300) (by decide)
+    fun _ => False, none⟩ := fun h => absurd (h.ledger 0x100 0x300) (by decide)
 
 /-- The entry with the record owing no slot (`out = []`). -/
 example : ¬ PendingEdgesWF hf ⟨{ g₀ with pend := [.writer { W with out := [] }] }, fun _ => 0,
-    fun _ => False, fun _ => False⟩ := fun h => absurd (h.ledger 0x100 0x40) (by decide)
+    fun _ => False, fun _ => False, none⟩ := fun h => absurd (h.ledger 0x100 0x40) (by decide)
 
 /-- Two slots holding the same pointer are two keys: a copy of a two-slot
 source, both slots the box, owes two entries, -/
@@ -856,7 +857,7 @@ def g₂₂ : GState :=
 example : g₂₂.writerEntries = [.edgeInc 0x100 0x40, .edgeInc 0x100 0x40] := by decide
 
 /-- so one entry for both is no state of the discipline. -/
-example : ¬ PendingEdgesWF hf ⟨g₂₂, fun _ => 0, fun _ => False, fun _ => False⟩ := fun h =>
+example : ¬ PendingEdgesWF hf ⟨g₂₂, fun _ => 0, fun _ => False, fun _ => False, none⟩ := fun h =>
   absurd (h.ledger 0x100 0x40) (by decide)
 
 /-! ## The copier's own steps: its increment, then its finish (`PendStep`) -/
@@ -962,7 +963,7 @@ example : gF.PendingWF :=
   finish_step.pendWF (resolve_step.pendWF discipline₀.pendWF fun _ _ _ h => nomatch h)
     fun _ _ _ h => nomatch h
 
-def sR : RunState := ⟨gR, fun _ => 0, fun _ => False, fun _ => False⟩
+def sR : RunState := ⟨gR, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 /-- **The writer's records stay attributed through its own step**
 (`PendStep.pendingEdges`, from the discipline at `s₀`): before the resolve,

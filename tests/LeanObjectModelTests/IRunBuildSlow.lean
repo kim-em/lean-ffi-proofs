@@ -327,7 +327,7 @@ and the segment's end is outside the discipline. -/
 
 def hf0 : Nat → Nat := fun _ => 0
 
-def hs : RunState := ⟨⟨xV, xrd, xheld, [], [], [], [], [], [], []⟩, xheld, fun _ => False, fun _ => False⟩
+def hs : RunState := ⟨⟨xV, xrd, xheld, [], [], [], [], [], [], []⟩, xheld, fun _ => False, fun _ => False, none⟩
 
 def hcs : CallState := ⟨xV, xrd, xheld, [], []⟩
 
@@ -338,6 +338,7 @@ theorem hs_at_cs : hs.At hcs :=
     fun _ h => absurd h List.not_mem_nil, List.nodup_nil⟩
 
 theorem hdisc : Discipline xQ hf0 hs where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv xV xheld [] [] from
     ⟨globalCount_of_check (l := xl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => Nat.le_of_eq (Nat.add_zero _)
@@ -464,7 +465,7 @@ abbrev kQ₀ : Nat → Prop := (· = 0x100)
 
 def kg (n : Int) (h : Nat) : GState := ⟨kV n, krd n, kheld h, [], [], [], [], [], [], []⟩
 
-def ku (n : Int) (h : Nat) : RunState := ⟨kg n h, kmine, fun _ => False, fun _ => False⟩
+def ku (n : Int) (h : Nat) : RunState := ⟨kg n h, kmine, fun _ => False, fun _ => False, none⟩
 
 abbrev ku3 : RunState := ku (-3) 3
 
@@ -522,6 +523,7 @@ theorem kinv4 : GlobalInv (kV (-4)) (kheld 4) [] [] :=
   ⟨globalCount_of_check (l := kl (-4)) (hl := [(0x40, 2), (0x100, 4)]) (by decide), fun _ h => by cases h⟩
 
 theorem kdisc3 : Discipline kQ khf ku3 where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := kinv3
   markHeld_le := RunState.markHeld_le_of_nil rfl (ksum (by decide))
   committed := RunState.committed_of_nil rfl (ksum (by decide))
@@ -559,6 +561,7 @@ theorem kdisc3 : Discipline kQ khf ku3 where
   callOne := (GState.callIdle_nil rfl).callOne
 
 theorem kdisc4 : Discipline kQ khf ku4 where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := kinv4
   markHeld_le := RunState.markHeld_le_of_nil rfl (ksum (by decide))
   committed := RunState.committed_of_nil rfl (ksum (by decide))
@@ -714,7 +717,7 @@ theorem stepK : OtherStep A [] kQ khf (fun _ => 0) (fun q => if q = 0x100 then 1
     rfl, rfl, (fun _ h => by rcases h with h | h <;> cases h), fun _ _ _ _ hne => absurd rfl hne,
     fun x hr hch => ?_, fun _ h h' => absurd h h',
     fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl,
-    GState.PendKept.of_nil rfl⟩
+    GState.PendKept.of_nil rfl, fun _ _ => rfl⟩
   · funext q
     show kheld 4 q = kheld 3 q + (if q = 0x100 then 1 else 0) - 0
     by_cases e1 : q = 0x40

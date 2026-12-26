@@ -185,7 +185,7 @@ before and after it. -/
 theorem OtherStepP.runPublic {s s' : RunState} (h : OtherStepP A Ψ Q P hf c p s s')
     (hd : DisciplineS Q P hf [] s) {r : DelRun} (hr : r ∈ s.g.dels) (hr' : r ∈ s'.g.dels)
     (hpub : RunPublic s.g r) : RunPublic s'.g r := by
-  have hd' : DisciplineS Q P hf [] s' := (hd.otherStepP h fun _ hw => by simp at hw).2.1
+  have hd' : DisciplineB Q P hf s' := hd.otherStepB h fun _ hw => by simp at hw
   have hR : ∀ {y z : Nat} {o : Obj}, RunReach s.g r y → s.g.V.heap y = some o →
       s.g.L.count (.stale y z) < o.2.refs.count z → RunReach s.g r z :=
     fun hy ho hlt => hpub.closed hd hr hy ho hlt

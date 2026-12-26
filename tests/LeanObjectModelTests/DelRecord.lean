@@ -214,6 +214,9 @@ theorem envDrop {Ψ : RetPolicy} {Q P : Nat → Prop} {cw : Nat → Prop} :
   callChecks _ := rfl
   callWriters _ _ := rfl
   checkAccess _ _ h := by simp [σ, m₄, p₅] at h
+  callWin := rfl
+  callWinRec _ _ _ _ := rfl
+  noCallLoan _ _ := rfl
 
 end
 
@@ -448,6 +451,9 @@ theorem envChk {Ψ : RetPolicy} {Q P : Nat → Prop} {cw : Nat → Prop} :
         simp [σ, q₁, m₄, hne] at h
     subst e
     exact .inl (acc_m₄ rd).2
+  callWin := rfl
+  callWinRec _ h := by simp [σ, m₄, tid] at h
+  noCallLoan op hl := by cases op <;> simp [PendingOp.callLent, σ, q₁, m₄, tid, tO] at hl ⊢
 
 /-- **The landing as another thread's step** (`OtherStepT`): it changes
 the child alone, which the other threads hold, and retires its own check. -/
@@ -492,6 +498,9 @@ theorem envLand {Ψ : RetPolicy} {Q P : Nat → Prop} {cw : Nat → Prop} :
   callChecks _ := (List.count_eq_zero.mpr (by simp [σ, q₁, tid, tO])).symm
   callWriters _ _ := by simp [σ, q₁, m₄, m₅]
   checkAccess _ _ h := by simp [σ, m₅] at h
+  callWin := rfl
+  callWinRec _ h := by simp [σ, q₁, m₄, tid, tO] at h
+  noCallLoan op hl := by cases op <;> simp [PendingOp.callLent, σ, q₁, m₄, m₅, tid, tO] at hl ⊢
 
 end
 

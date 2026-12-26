@@ -253,9 +253,9 @@ theorem suffix_replay : Replay C histS [] (r R1 m₀) trS := by
     · simp [histS, History.cuts] at hx
   · rcases k with _ | _ | k
     · cases hx; cases hb; cases hst
-      exact ⟨rfl, envT1, fun h => by simp [Ticket.ofCall, t1, C] at h, .inl ⟨rfl, rfl, landT1⟩⟩
+      exact ⟨rfl, envT1, ⟨fun h => by simp [Ticket.ofCall, t1, C] at h, Ticket.not_ofCallGet rfl⟩, .inl ⟨rfl, rfl, landT1⟩⟩
     · cases hx; cases hb; cases hst
-      refine ⟨rfl, fun t ht _ => ⟨t0, rfl, ?_⟩, rfl,
+      refine ⟨rfl, ⟨fun t ht _ => ⟨t0, rfl, ?_⟩, fun _ _ h => (Ticket.not_ofCallGet rfl h).elim, WinGet.of_none rfl rfl⟩, rfl,
         fun ⟨_, hw, _⟩ => by
           simp [trS, tr, RunStep.last, r, R2, R1, TempRunS.R1a, R0, Rm, GState.writers,
             PendingOp.writer?] at hw, rfl, rfl, rfl,
@@ -361,9 +361,9 @@ theorem prefix_replay : Replay C histP [] (r Rm m₀) trP := by
     · simp [histP, History.cuts] at hx
   · rcases k with _ | _ | k
     · cases hx; cases hb; cases hst
-      exact ⟨rfl, envC1, fun h => by simp [Ticket.ofCall, t1, C] at h, checkT1⟩
+      exact ⟨rfl, envC1, ⟨fun h => by simp [Ticket.ofCall, t1, C] at h, Ticket.not_ofCallGet rfl⟩, checkT1⟩
     · cases hx; cases hb; cases hst
-      refine ⟨rfl, fun t ht ho => ?_, rfl, fun ⟨_, hw, _⟩ => by
+      refine ⟨rfl, ⟨fun t ht ho => ?_, fun _ _ h => (Ticket.not_ofCallGet rfl h).elim, WinGet.of_none rfl rfl⟩, rfl, fun ⟨_, hw, _⟩ => by
           simp [trP, tr, RunStep.last, r, R0, Rm, GState.writers, PendingOp.writer?] at hw,
         by decide, rfl, checkR, own_checkR⟩
       simp only [x1, List.mem_cons, List.not_mem_nil, or_false] at ht
@@ -453,17 +453,17 @@ theorem obs_replay : Replay C histB [] (r Rm m₀) tr := by
     fun k x b st hx hb hst => ?_⟩
   rcases k with _ | _ | _ | _ | k
   · cases hx; cases hb; cases hst
-    exact ⟨rfl, envC1, fun h => by simp [Ticket.ofCall, t1, C] at h, checkT1⟩
+    exact ⟨rfl, envC1, ⟨fun h => by simp [Ticket.ofCall, t1, C] at h, Ticket.not_ofCallGet rfl⟩, checkT1⟩
   · cases hx; cases hb; cases hst
-    refine ⟨rfl, fun t ht ho => ?_, rfl, fun ⟨_, hw, _⟩ => by
+    refine ⟨rfl, ⟨fun t ht ho => ?_, fun _ _ h => (Ticket.not_ofCallGet rfl h).elim, WinGet.of_none rfl rfl⟩, rfl, fun ⟨_, hw, _⟩ => by
         simp [tr, RunStep.last, r, R0, Rm, GState.writers, PendingOp.writer?] at hw,
       by decide, rfl, checkR, own_checkR⟩
     simp only [x1, List.mem_cons, List.not_mem_nil, or_false] at ht
     subst ht; cases ho
   · cases hx; cases hb; cases hst
-    exact ⟨rfl, envT1, fun h => by simp [Ticket.ofCall, t1, C] at h, .inl ⟨rfl, rfl, landT1⟩⟩
+    exact ⟨rfl, envT1, ⟨fun h => by simp [Ticket.ofCall, t1, C] at h, Ticket.not_ofCallGet rfl⟩, .inl ⟨rfl, rfl, landT1⟩⟩
   · cases hx; cases hb; cases hst
-    refine ⟨rfl, fun t ht _ => ⟨t0, rfl, ?_⟩, rfl,
+    refine ⟨rfl, ⟨fun t ht _ => ⟨t0, rfl, ?_⟩, fun _ _ h => (Ticket.not_ofCallGet rfl h).elim, WinGet.of_none rfl rfl⟩, rfl,
       fun ⟨_, hw, _⟩ => by
         simp [tr, RunStep.last, r, R2, R1, TempRunS.R1a, R0, Rm, GState.writers, PendingOp.writer?] at hw,
       rfl, rfl, rfl, GState.callIdle_nil rfl, rawR, rfl, access R2, rfl⟩
@@ -509,7 +509,7 @@ theorem check4 : PendStepX A (fun _ => 0) (fun _ => 0) R3 R4 :=
 theorem own_check4 {cw : Nat → Prop} [DecidablePred cw] :
     OwnStepS A [] Q Q 0 cw hf (fun _ => 0) (fun _ => 0) (r R3 m₁) (r R4 m₁) :=
   .check check4 rfl (.inl ⟨fun _ hw _ => by simp [GState.writers, r, R3] at hw,
-    .root (.inl (by simp [r, m₁, m₀, pInc, heldOf]))⟩) rfl rfl rfl (GState.callIdle_nil rfl)
+    .root (.inl (by simp [r, m₁, m₀, pInc, heldOf]))⟩) rfl rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 theorem held_inc3 (q : Nat) :
     heldOf [(0x40, 4)] q = heldOf [(0x40, 3)] q + pInc q - (fun _ => 0) q := by
@@ -639,17 +639,17 @@ theorem replay₂ : Replay C hist₂ [] (r Rm m₀) tr₂ := by
   refine ⟨hist₂_count, rfl, GRunS.entryOK_nil _, hist₂_matches, fun k x b st hx hb hst => ?_⟩
   rcases k with _ | _ | _ | _ | _ | _ | k
   · cases hx; cases hb; cases hst
-    exact ⟨rfl, envC1, fun h => by simp [Ticket.ofCall, t1, C] at h, checkT1⟩
+    exact ⟨rfl, envC1, ⟨fun h => by simp [Ticket.ofCall, t1, C] at h, Ticket.not_ofCallGet rfl⟩, checkT1⟩
   · cases hx; cases hb; cases hst
-    refine ⟨rfl, fun t ht ho => ?_, rfl, fun ⟨_, hw, _⟩ => by
+    refine ⟨rfl, ⟨fun t ht ho => ?_, fun _ _ h => (Ticket.not_ofCallGet rfl h).elim, WinGet.of_none rfl rfl⟩, rfl, fun ⟨_, hw, _⟩ => by
         simp [tr₂, tr, RunStep.last, r, R0, Rm, GState.writers, PendingOp.writer?] at hw,
       by decide, rfl, checkR, own_checkR⟩
     simp only [x1, List.mem_cons, List.not_mem_nil, or_false] at ht
     subst ht; cases ho
   · cases hx; cases hb; cases hst
-    exact ⟨rfl, envT1, fun h => by simp [Ticket.ofCall, t1, C] at h, .inl ⟨rfl, rfl, landT1⟩⟩
+    exact ⟨rfl, envT1, ⟨fun h => by simp [Ticket.ofCall, t1, C] at h, Ticket.not_ofCallGet rfl⟩, .inl ⟨rfl, rfl, landT1⟩⟩
   · cases hx; cases hb; cases hst
-    refine ⟨rfl, fun t ht _ => ⟨t0, rfl, ?_⟩, rfl,
+    refine ⟨rfl, ⟨fun t ht _ => ⟨t0, rfl, ?_⟩, fun _ _ h => (Ticket.not_ofCallGet rfl h).elim, WinGet.of_none rfl rfl⟩, rfl,
       fun ⟨_, hw, _⟩ => by
         simp [tr₂, tr, RunStep.last, r, R2, R1, TempRunS.R1a, R0, Rm, GState.writers,
           PendingOp.writer?] at hw,
@@ -657,11 +657,11 @@ theorem replay₂ : Replay C hist₂ [] (r Rm m₀) tr₂ := by
     simp only [x3, List.mem_cons, List.not_mem_nil, or_false] at ht
     subst ht; rfl
   · cases hx; cases hb; cases hst
-    refine ⟨rfl, fun t ht _ => absurd ht List.not_mem_nil, rfl, fun ⟨_, hw, _⟩ => by
+    refine ⟨rfl, ⟨fun t ht _ => absurd ht List.not_mem_nil, fun _ _ h => (Ticket.not_ofCallGet rfl h).elim, WinGet.of_none rfl rfl⟩, rfl, fun ⟨_, hw, _⟩ => by
         simp [tr₂, tr, RunStep.last, r, R3, GState.writers] at hw,
       by decide, rfl, check4, own_check4⟩
   · cases hx; cases hb; cases hst
-    refine ⟨rfl, fun t ht _ => ⟨t2, rfl, ?_⟩, rfl,
+    refine ⟨rfl, ⟨fun t ht _ => ⟨t2, rfl, ?_⟩, fun _ _ h => (Ticket.not_ofCallGet rfl h).elim, WinGet.of_none rfl rfl⟩, rfl,
       fun ⟨_, hw, _⟩ => by
         simp [tr₂, tr, RunStep.last, r, R4, R3, GState.writers, PendingOp.writer?] at hw,
       rfl, rfl, rfl, GState.callIdle_nil rfl, rawR4, rfl, access₁ R4, rfl⟩

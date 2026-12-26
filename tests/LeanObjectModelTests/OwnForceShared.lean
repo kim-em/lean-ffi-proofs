@@ -69,7 +69,7 @@ abbrev Q : Nat → Prop := (· = 0x300)
 def V₀ : AllocView := ⟨.ofList l, [], [(0x40, 24), (0x80, 24), (0x200, 16), (0x300, 8)]⟩
 
 def s₀ : RunState := ⟨⟨V₀, fun _ => none, heldOf hl, [], [], [], [], [], [], []⟩, fun _ => 0,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, none⟩
 
 theorem hf_eq (y : Nat) : hf y = (if y = 0x40 then 1 else 0) + if y = 0x200 then 1 else 0 := by
   by_cases h1 : y = 0x40
@@ -93,6 +93,7 @@ theorem M_stable : StableReach hf s₀.g 0x300 :=
 /-- **The discipline at the start**: `M` protected, its `retained` field
 through `P`'s field (`StableReach`). -/
 theorem disc₀ : Discipline Q hf s₀ where
+  noCallLoan _ h := by cases h
   inv := ⟨globalCount_of_check (l := l) (hl := hl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show 0 + hf q ≤ heldOf hl q
@@ -145,7 +146,7 @@ def held₁ : Nat → Nat := fun y => heldOf hl y + p₁ y - c₁ y
 def V₁ : AllocView := { V₀ with heap := V₀.heap.set 0x40 (tHdr, T₁.2) }
 
 def s₁ : RunState := ⟨⟨V₁, fun _ => none, held₁, [], [], [], [], [], [], []⟩, fun _ => 0,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, none⟩
 
 theorem V₁_ne {x : Nat} (hx : x ≠ 0x40) : V₁.heap x = V₀.heap x := by
   show (if x = 0x40 then _ else _) = _
@@ -172,7 +173,7 @@ theorem step₁ : OtherStep A [] Q hf c₁ p₁ s₀ s₁ := by
     (fun _ h => by rcases h with h | h <;> cases h), OtherStep.staleRule_of fun _ _ _ _ => rfl,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl,
-    GState.PendKept.of_nil rfl⟩
+    GState.PendKept.of_nil rfl, fun _ _ => rfl⟩
   · rw [c₁_eq]; exact Nat.zero_le _
   · show c₁ q + 0 + hf q ≤ heldOf hl q
     rw [c₁_eq, hf_eq, held_eq]; split <;> split <;> omega
@@ -223,7 +224,7 @@ theorem p₂_eq (y : Nat) : p₂ y = 0 := by simp [p₂, T₁, ObjBody.refs]
 def V₂ : AllocView := { V₁ with heap := V₁.heap.set 0x40 (tHdr, T₂.2) }
 
 def s₂ : RunState := ⟨⟨V₂, fun _ => none, fun y => held₁ y + p₂ y - c₂ y, [], [], [], [], [], [], []⟩,
-    fun _ => 0, fun _ => False, fun _ => False⟩
+    fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem V₂_ne {x : Nat} (hx : x ≠ 0x40) : V₂.heap x = V₁.heap x := by
   show (if x = 0x40 then _ else _) = _
@@ -248,7 +249,7 @@ theorem step₂ : OtherStep A [] Q hf c₂ p₂ s₁ s₂ := by
     (fun _ h => by rcases h with h | h <;> cases h), OtherStep.staleRule_of fun _ _ _ _ => rfl,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl,
-    GState.PendKept.of_nil rfl⟩
+    GState.PendKept.of_nil rfl, fun _ _ => rfl⟩
   · rw [c₂_eq]; exact Nat.zero_le _
   · show c₂ q + 0 + hf q ≤ held₁ q
     rw [c₂_eq, hf_eq, held₁_eq, held_eq]; split <;> split <;> split <;> omega

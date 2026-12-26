@@ -426,7 +426,7 @@ theorem OtherStepT.changed_D {s s' : RunState} (h : OtherStepT A Ψ Q P tid cw h
     DelStep A c s.g s'.g := by
   have hG := hd.inv.1
   have h0 : s.g.held a = 0 := (hG.unref (.inl ha)).1
-  rcases h.access a (.inl hch) with hn | hoa | ⟨hdl, -⟩ | ⟨-, hres⟩ | ⟨-, hpk⟩ | ⟨-, op, hop, -, hx⟩
+  rcases h.access a (.inl hch) with hn | hoa | ⟨hdl, -⟩ | ⟨-, hres⟩ | ⟨-, hpk⟩ | ⟨-, op, hop, hne, hx⟩
   · obtain ⟨o, ho⟩ := hG.deleting_live ha
     rw [ho] at hn; cases hn
   · rcases hoa.root_of_D hG ha with hlt | ⟨-, hD⟩
@@ -437,7 +437,8 @@ theorem OtherStepT.changed_D {s s' : RunState} (h : OtherStepT A Ψ Q P tid cw h
   · have := hpk.root_of_D hG ha
     have := hd.markHeld_le a
     omega
-  · have hroot := (GState.OpReach.pendReach hop hx).root_of_D hG ha
+  · have hroot := (GState.OpReach.pendReach hop hx
+      (Bool.eq_false_iff.mpr fun ht => hne (h.noCallLoan op ht))).root_of_D hG ha
     rcases GState.PendRoot.live (m := fun q => s.mine q + hf q) hG hd.pendWF
       (fun q => by have := hd.committed q; omega) hroot with hpos | ⟨-, hD⟩
     · omega

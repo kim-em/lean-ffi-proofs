@@ -120,7 +120,7 @@ def hfS : Nat → Nat := heldOf [(0x100, 1)]
 /-- The call holds `f`, `g` and `v`; its caller's frame `g`; another
 thread `w` and `f`. -/
 def rs : RunState :=
-  ⟨⟨V₀, rd₀, heldOf rheldL, [], [], [], [], [], [], []⟩, heldOf rmineL, fun _ => False, fun _ => False⟩
+  ⟨⟨V₀, rd₀, heldOf rheldL, [], [], [], [], [], [], []⟩, heldOf rmineL, fun _ => False, fun _ => False, none⟩
 
 theorem rwf : V₀.WF A rd₀ := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -146,6 +146,7 @@ theorem rle (q : Nat) : rs.mine q + hfS q ≤ rs.g.held q := by
     rw [rheldOf_keys (by decide) h, rheldOf_keys (l := [(0x100, 1)]) (by decide) h]; exact Nat.zero_le _
 
 theorem rdisc : Discipline tQ hfS rs where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv V₀ (heldOf rheldL) [] [] from
     ⟨globalCount_of_check (l := rl (-2) 1 2 (-2) 0x40) (by decide), fun _ h => by cases h⟩
   threadLocal := RunState.threadLocal_of_ofList (rl (-2) 1 2 (-2) 0x40)

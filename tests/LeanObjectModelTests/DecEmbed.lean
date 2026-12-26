@@ -52,16 +52,102 @@ theorem DecLaid.not_laid {A : AddrProfile} {hf : Nat → Nat} {cur : DecCursor} 
   have := WordAt.unique hsz hwn (by simp) hn'
   simp at this; omega
 
+/-- **An own step of the call's keeps the global invariant**, arm by arm,
+from the invariant and the deletion shape before it: the step's own
+invariant lemma, with no discipline after the step and no premise on the
+call's get window. -/
+theorem ownStepS_inv {A : AddrProfile} {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat}
+    {cw : Nat → Prop} [DecidablePred cw] {hf c p : Nat → Nat} {s s' : RunState}
+    (h : OwnStepS A Ψ Q₀ Q tid cw hf c p s s') (hinv : s.g.Inv) (hsh : s.g.DelShape) :
+    s'.g.Inv := by
+  have leg : ∀ {s s' : RunState}, s.g.Inv → OwnStepM A Ψ Q₀ Q hf c p s s' → s'.g.Inv :=
+    fun hinv hm => (hm.facts_or hinv).elim (·.inv) (·.step.inv hinv)
+  cases h with
+  | prim step stQ consumed mine access mineTok hfTok idle =>
+    exact leg hinv (.prim step.envPrim stQ consumed mine access mineTok hfTok idle)
+  | alloc step => exact step.inv hinv
+  | update step own priv consumed mine mineTok hfTok idle keeps =>
+    exact leg hinv (.update step own priv consumed mine mineTok hfTok idle keeps)
+  | thunk obj write isThunk shared notQ notD noStale reach view consumedEq producedEq consumed
+      consumedHeld mine held publish ledger D dels raw resv marks writes objAt stutter mineTok hfTok
+      idle pend =>
+    exact leg hinv (.thunk obj write isThunk shared notQ notD noStale reach view consumedEq
+      producedEq consumed consumedHeld mine held publish ledger D dels raw resv marks writes objAt
+      stutter mineTok hfTok idle pend)
+  | refx h => exact leg hinv (.refx h)
+  | walk step => exact step.inv hinv
+  | check step => exact step.toPendStep.inv hinv
+  | land step => exact step.inv
+  | staleSkip step => exact step.envStale.inv
+  | writer step => exact step.toPendStep.inv hinv
+  | writerSettle step => exact step.inv hinv hsh
+  | writerLand step => exact step.inv
+  | get g => obtain ⟨_, _, hx⟩ := g.step; exact hx.toPendStep.inv hinv
+
+/-- **An own edge of the release grammar keeps the global invariant**
+(`ownStepS_inv`, and the release steps' `OwnRel.check_inv`,
+`OwnRel.commit_inv`, `OwnRel.final_inv`). -/
+theorem ownE_R_inv {A : AddrProfile} {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat}
+    {hf c p : Nat → Nat} {W : List Nat} {φ φ₁ : PhaseR} {s s₁ : RunState}
+    (e : OwnE_R A Ψ Q₀ Q tid hf W φ c p s s₁ φ₁) (hinv : s.g.Inv) (hsh : s.g.DelShape) :
+    s₁.g.Inv := by
+  rcases e with ⟨-, -, hs⟩ | ⟨_, _, _, -, -, hr⟩ | ⟨_, _, _, -, -, hr | hr⟩
+  · exact ownStepS_inv hs hinv hsh
+  · exact hr.check_inv hinv
+  · exact hr.commit_inv hinv
+  · exact hr.final_inv
+
+/-- **The bracketed layout after an own edge reaching a fill bracket**,
+from the discipline before the edge only: `DecCutWF.own_core`'s layout
+part, the one use of the discipline after the edge (`DecStep.exempt_hidden`,
+for a fill destination exempt before the edge) replaced by the bracket
+after it, which the writer's start (the only action leaving an adopted
+fill) does not reach. -/
+theorem fillAlloc_laid {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf : Nat → Nat}
+    {tid a : Nat} {W : List Nat} {c p : Nat → Nat} {s s' : RunState} {x x' : PhaseR × DecCursor}
+    {d n : Nat} (hI : DecInv Q hf tid a W x s) (hw : DecCutWF A Q hf W x.2 s)
+    (h : DecOwnE A Ψ Q Q tid a hf W x c p s s' x') (hfill : x'.2.fill = some (.allocated d n)) :
+    DecLaid A hf x'.2 s' := by
+  have hI := hI.toDecInvCore
+  obtain ⟨φ, cur⟩ := x
+  obtain ⟨φ', cur'⟩ := x'
+  obtain ⟨hown, hstep⟩ := h
+  obtain ⟨hd, hL, -⟩ := hw
+  have key := DecStep.exempt_after hI hown hstep hL
+  obtain ⟨hV, -, -⟩ := hL
+  have hidden : ∀ b, b ∈ cur.exempt → (s'.g.V.heap b).isSome → b ∉ s'.g.D →
+      Visible hf s' b → b ∈ cur'.exempt := by
+    intro b hb _ _ _
+    obtain ⟨n₀, hf₀⟩ := DecCursor.mem_exempt.1 hb
+    obtain ⟨r, hrest⟩ := hI.alloc _ _ hf₀
+    simp only at hrest
+    rcases hstep.2 with ⟨act, hr, hop⟩ | ⟨-, -, e, -⟩
+    · rw [hrest] at hr
+      obtain ⟨rfl, -⟩ := List.cons.inj hr
+      obtain ⟨-, -, -, -, -, -, _, _, -, hf₁, -⟩ := hop
+      simp only at hfill
+      rw [hfill] at hf₁
+      cases hf₁
+    · simp only at e; rw [e]; exact hb
+  refine ⟨⟨?_, fun d hd => ?_⟩, fun d hd => ?_, fun d n e => (key d n e).2.2⟩
+  · exact OwnE_R.laidY hown hd (fun _ h => h) (fun _ h h' => absurd h h') hV.1
+      hidden (DecStep.fresh_laid hI hown hstep hV.1)
+      (fun w hw hrec b _ _ hv hnv hne => absurd (DecStep.finish_only hI hown hstep w hw hrec b hv hnv) hne)
+  · obtain ⟨n, e⟩ := DecCursor.mem_exempt.1 hd; exact (key d n e).1
+  · obtain ⟨n, e⟩ := DecCursor.mem_exempt.1 hd; exact (key d n e).2.1
+
 /-- **Every own edge reaching a fill bracket of positive size** from a
 well-formed cut reaches one where the bracketed layout holds and the plain
-one does not. -/
+one does not. The edge may be taken with the call's get window open: the
+proof reads the discipline before the edge only (`fillAlloc_laid`,
+`ownE_R_inv`). -/
 theorem fillAlloc_cut {A : AddrProfile} {Ψ : RetPolicy} {Q : Nat → Prop} {hf : Nat → Nat}
     {tid a : Nat} {W : List Nat} {c p : Nat → Nat} {s s' : RunState} {x x' : PhaseR × DecCursor}
     {d n : Nat} (hI : DecInv Q hf tid a W x s) (hw : DecCutWF A Q hf W x.2 s)
     (h : DecOwnE A Ψ Q Q tid a hf W x c p s s' x') (hfill : x'.2.fill = some (.allocated d n))
     (hn : 0 < n) (hn' : n < 2 ^ 64) : DecLaid A hf x'.2 s' ∧ ¬ s'.Laid A hf :=
-  have hw' := DecCutWF.own hI hw h
-  ⟨hw'.2.1, DecLaid.not_laid hw'.2.1 hfill hn hn' hw'.1.inv⟩
+  have hL := fillAlloc_laid hI hw h hfill
+  ⟨hL, DecLaid.not_laid hL hfill hn hn' (ownE_R_inv h.1 hw.1.inv hw.1.deletions)⟩
 
 /-- So every `DecTraceOn` trace at `3 * 10^4000` adopts a fill of positive
 size: its word expands the skeleton, which pads a remainder leaf. -/
@@ -87,7 +173,7 @@ size word already 2. -/
 def rd : ByteReader := fun x => if x = 0x40 + Layout.offSize then some 2 else readerOf l x
 
 def s : RunState := ⟨⟨V, rd, fun q => if q = 0x40 then 1 else 0, [], [], [], [], [], [], []⟩,
-  fun q => if q = 0x40 then 1 else 0, fun _ => False, fun _ => False⟩
+  fun q => if q = 0x40 then 1 else 0, fun _ => False, fun _ => False, none⟩
 
 example : ObjAt A (readerOf l) 0x40 arr := by decide
 example : ¬ ObjAt A rd 0x40 arr := by decide

@@ -67,8 +67,8 @@ def V₀ : AllocView := ⟨.ofList F.l₀, [], [(0x40, 24)]⟩
 def V₁ : AllocView := ⟨.ofList F.l₁, [], [(0x40, 24)]⟩
 def g₀ : GState := ⟨F.V₀, readerOf F.l₀, heldOf hl, [], [], [], [], [], [], []⟩
 def g₁ : GState := ⟨F.V₁, readerOf F.l₁, heldOf hl, [], [], [], [], [], [], []⟩
-def t₀ : RunState := ⟨F.g₀, fun _ => 0, fun _ => False, fun _ => False⟩
-def t₁ : RunState := ⟨F.g₁, fun _ => 0, fun _ => False, fun _ => False⟩
+def t₀ : RunState := ⟨F.g₀, fun _ => 0, fun _ => False, fun _ => False, none⟩
+def t₁ : RunState := ⟨F.g₁, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem none₀ {x : Nat} (e : x ≠ 0x40) : F.g₀.V.heap x = none := by
   simp [g₀, V₀, l₀, LeanHeap.ofList, List.lookup, beq_false_of_ne e]
@@ -122,7 +122,7 @@ theorem step (ok₀ : HeapListOK A F.l₀) (ok₁ : HeapListOK A F.l₁)
     OtherStep.staleRule_of fun _ _ _ _ => rfl,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl,
-    GState.PendKept.of_nil rfl⟩
+    GState.PendKept.of_nil rfl, fun _ _ => rfl⟩
   · show 0 + 0 + 0 + 0 ≤ heldOf hl q; omega
   · show 0 + 0 + 0 + 0 ≤ heldOf hl q; omega
   · rcases hx with hx | hx

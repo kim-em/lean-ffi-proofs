@@ -47,8 +47,8 @@ def g₁ : GState :=
     [], [], [], [], [], []⟩
 
 /-- The call holding none of it at entry, and the retained reference after. -/
-def s₀ : RunState := ⟨g₀, fun _ => 0, fun _ => False, fun _ => False⟩
-def s₁ : RunState := ⟨g₁, pInc, fun _ => False, fun _ => False⟩
+def s₀ : RunState := ⟨g₀, fun _ => 0, fun _ => False, fun _ => False, none⟩
+def s₁ : RunState := ⟨g₁, pInc, fun _ => False, fun _ => False, none⟩
 
 theorem inc : IncRefN 0x40 1 g₀.V g₀.rd (.ok (g₁.V, g₁.rd)) :=
   ⟨RelySteps.box 1, rfl, by
@@ -81,7 +81,7 @@ theorem own : OwnStepS A [] Qlent Q 0 (fun d => d ∈ [] ∨ d ∈ s₀.g.callW 
       · rcases hx with hx | hx
         · exact (hx (heap_other e)).elim
         · simp [pInc, e] at hx)
-    rfl rfl (GState.callIdle_nil rfl)
+    rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 /-- **The export's retain at a lent count-1 entry is a trace edge**:
 `DecOwnE` at `Q₀ = fun b => Q b ∧ b ≠ a`, an `incImm` action. -/
@@ -104,7 +104,8 @@ theorem shared_rejects (rest : List DecAct) :
       (.idle, DecCursor.start rest) := by
   rintro ⟨hO, -⟩
   rcases hO with ⟨-, -, hs⟩ | ⟨_, _, _, -, h, -⟩ | ⟨_, _, _, h, -⟩
-  · have := OwnStepS.notW_stQ hs not_writer 0x40 (RelySteps.box 1) rfl rfl (by decide)
+  · have := OwnStepS.notW_stQ hs not_writer (fun _ _ g => g.pend_ne rfl) 0x40 (RelySteps.box 1) rfl
+      rfl (by decide)
     revert this; decide
   · cases h
   · cases h

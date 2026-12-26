@@ -33,9 +33,10 @@ private abbrev A : AddrProfile := .aarch64_va48
 
 /-- The call holds `P`; its caller holds the box. -/
 def s (rd : ByteReader) : RunState := ⟨⟨V₀, rd, held₀, [], [], [], [], [], [], []⟩, other,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, none⟩
 
 theorem discipline (rd : ByteReader) : Discipline Q caller (s rd) where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv V₀ (heldOf [(0x400, 1), (0x40, 2)]) [] [] from
     ⟨globalCount_of_check (l := l₀) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
@@ -106,7 +107,7 @@ example {rd : ByteReader} (hV : V₀.WF A rd) :
 example {rd : ByteReader} (hV : V₀.WF A rd) :
     ∃ L', GRun (OwnStep A [] Q caller) (OtherStep A [] Q caller) (single 0x400) (fun _ => 0) (s rd)
       ⟨⟨V₁, setRcBytes rd (-2), fun q => held₀ q - single 0x400 q, L', [], [], [], [], [], []⟩,
-        fun q => other q - single 0x400 q, fun _ => False, fun _ => False⟩ :=
+        fun q => other q - single 0x400 q, fun _ => False, fun _ => False, none⟩ :=
   let ⟨L', h⟩ := OwnStep.decRefRun (Q := Q) (hf := caller) (env := OtherStep A [] Q caller) (s rd)
     (pre hV) (drop rd) (show 1 ≤ other 0x400 by decide)
     (fun x _ hq hx hpos => by

@@ -574,7 +574,8 @@ def hfW : Nat → Nat := heldOf [(0x100, 1)]
 def hlW : List (Nat × Nat) := [(0x80, 1), (0x100, 1)]
 
 def σW : RunState :=
-  ⟨⟨VW, readerOf lW, heldOf hlW, [], [], [], [], [], [], []⟩, mine₀, fun _ => False, fun _ => False⟩
+  ⟨⟨VW, readerOf lW, heldOf hlW, [], [], [], [], [], [], []⟩, mine₀,
+      fun _ => False, fun _ => False, none⟩
 
 theorem VW_heap {c : Nat} {o : Obj} (h : VW.heap c = some o) :
     (c = 0x40 ∧ o = wB) ∨ (c = 0x80 ∧ o = box (-1)) ∨ (c = 0x100 ∧ o = gW) := by
@@ -607,6 +608,7 @@ theorem leW (q : Nat) : σW.mine q + hfW q ≤ σW.g.held q := by
     · simp [heldOf, hlW, List.lookup, beq_false_of_ne h1, beq_false_of_ne h2, h1]
 
 theorem disciplineW : Discipline QW hfW σW where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv VW (heldOf hlW) [] [] from
     ⟨globalCount_of_check (l := lW) (by decide), fun _ h => by cases h⟩
   threadLocal := RunState.threadLocal_of_ofList lW

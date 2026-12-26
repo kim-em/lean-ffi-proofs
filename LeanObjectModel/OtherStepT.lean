@@ -245,6 +245,35 @@ structure OtherStepT (A : AddrProfile) (Ψ : RetPolicy) (Q P : Nat → Prop) (t 
   cover it: opening a check changes no object and produces no reference. -/
   checkAccess : ∀ t' a, s.g.pend.count (.staleCheck t' a) < s'.g.pend.count (.staleCheck t' a) →
     OtherStableReach hf s a ∨ ∃ w ∈ s.g.writers, ¬ cw w.dst ∧ w.CheckReady s.g a
+  /-- **The call's get window is its own** (GETWIN-2): no step of another
+  thread opens, advances or closes it, so which ref the call's window is on
+  (`RunState.callWin`) is kept, and so is each get window record on that ref
+  (the call's: `DisciplineS.callWin`). The window is the call's thread's,
+  inside `lean_st_ref_get`'s shared branch (src/runtime/io.cpp at the pin
+  4b0b4e96, lines 1531-1547): the word it exchanged out at 1539 is `val`, a
+  local of the getter's frame, and the same thread restores it at 1542.
+  Another thread's get on the ref reads null there and spins (1539-1540),
+  changing nothing (a failed exchange is no step of a finite trace). Its put
+  into the null slot the window leaves is not excluded by the runtime:
+  `lean_st_ref_put` exchanges unconditionally and only asserts the old word
+  null (io.cpp:1576-1585), which an open window's slot meets. The model
+  excludes it as the client protocol does, by the premise that no get window
+  is open on the ref: another thread's write (`EnvStepX.write`'s last
+  premise) and the call's own exchange (`OwnRefx.noWin`). -/
+  callWin : s'.callWin = s.callWin
+  callWinRec : ∀ y, s.callWin = some y → ∀ op : PendingOp, op.getWord? y ≠ none →
+    s'.g.pend.count op = s.g.pend.count op
+  /-- **It lends no get window with the call's loan** (`Lender.call`,
+  `PendingOp.callLent`): the call's loan is the call's thread's borrow of its
+  own window's receiver; another thread lends its windows from what it holds
+  or a persistent object, and does not step the call's window (the getter's
+  local, above). No record so lent changes multiplicity. Its own steps on
+  the lent value's multi-threaded count (increments, decrements) are steps
+  on the object, not of the record, and stay admitted. -/
+  noCallLoan : ∀ op : PendingOp, op.callLent = true → s'.g.pend.count op = s.g.pend.count op := by
+    first
+      | (intro _ _; rfl)
+      | (intro _ _; simp_all)
 
 /-! ### The projection to `OtherStepP` -/
 
@@ -308,6 +337,7 @@ theorem OtherStepT.toP {s s' : RunState} (h : OtherStepT A Ψ Q P t cw hf c p s 
   callMarks := h.callMarks
   pend_eq := hP.pend_eq
   pendFrame := h.pendFrame
+  noCallLoan := h.noCallLoan
 
 /-- A deletion's step does not read the operations in flight after it. -/
 theorem DelStep.pend_any {c : Nat → Nat} {g g' : GState} (h : DelStep A c g g') (X : List PendingOp) :
@@ -347,6 +377,14 @@ theorem keptAt_erase_staleCheck (g : GState) (t a : Nat) (op : PendingOp) :
       List.mem_erase_of_ne (show PendingOp.refGet x w b l ≠ PendingOp.staleCheck t a from fun e => by cases e)]
   | _ => rfl
 
+/-- Erasing a `staleCheck` record keeps the multiplicity of a record lent
+by the call's loan (a get record). -/
+theorem count_erase_staleCheck_callLent {l : List PendingOp} {t a : Nat} {op : PendingOp}
+    (hl : op.callLent = true) : (l.erase (.staleCheck t a)).count op = l.count op := by
+  have hne : (PendingOp.staleCheck t a == op) = false := by
+    rw [beq_eq_false_iff_ne]; rintro rfl; simp [PendingOp.callLent] at hl
+  simp [List.count_erase, hne]
+
 /-- **A step of `OtherStepT` whose legacy image is two steps** (a checked
 landing whose adjustments kept its record): two `OtherStepP` steps, through
 the state after it with the record still in flight. -/
@@ -360,7 +398,7 @@ theorem OtherStepT.toP₂ {s s' : RunState} (h : OtherStepT A Ψ Q P t cw hf c p
     (hkD : ∀ op ∈ g₂.pend, ∀ y ∈ op.keptAt s'.g, (g₂.V.heap y).isSome → y ∉ g₂.D) :
     OtherStepP A Ψ Q P hf c p s { s' with g := g₂ } ∧
       OtherStepP A Ψ Q P hf (fun _ => 0) (fun _ => 0) { s' with g := g₂ } s' := by
-  obtain ⟨g', m', mt', ht'⟩ := s'
+  obtain ⟨g', m', mt', ht', cw'⟩ := s'
   simp only at e
   subst e
   subst hc
@@ -418,7 +456,12 @@ theorem OtherStepT.toP₂ {s s' : RunState} (h : OtherStepT A Ψ Q P t cw hf c p
       pend_eq := hP.pend_eq
       pendFrame := fun op hop' y hy => by
         rw [← keptAt_erase_staleCheck g₂ t' a] at hy
-        exact h.pendFrame op hop' y hy }
+        exact h.pendFrame op hop' y hy
+      noCallLoan := fun op hl => by
+        have h1 := h.noCallLoan op hl
+        simp only at h1
+        rw [count_erase_staleCheck_callLent hl] at h1
+        exact h1 }
   · exact {
       step := .pending hab fun x w b l hne' => absurd (by
         show (g₂.pend.erase _).count _ = _
@@ -473,7 +516,10 @@ theorem OtherStepT.toP₂ {s s' : RunState} (h : OtherStepT A Ψ Q P t cw hf c p
       callMarks := rfl
       pend_eq := .inr (.inl hab)
       pendFrame := fun op hop' y hy o ho =>
-        ⟨⟨o, ho, rfl, id, fun _ => id⟩, hkD op hop' y hy (by rw [ho]; rfl), fun _ => rfl⟩ }
+        ⟨⟨o, ho, rfl, id, fun _ => id⟩, hkD op hop' y hy (by rw [ho]; rfl), fun _ => rfl⟩
+      noCallLoan := fun op hl => by
+        show (g₂.pend.erase _).count _ = _
+        exact count_erase_staleCheck_callLent hl }
 
 /-- What a checked landing keeps: the deletion list, the markings, the ledger,
 and which addresses are live. -/
@@ -534,14 +580,14 @@ writers' destinations are off the deletion list and reserved by no marking
 theorem OtherStepT.legacy {s s' : RunState} (h : OtherStepT A Ψ Q P t cw hf c p s s')
     (hwf : ∀ w ∈ s.g.writers, w.dst ∉ s.g.D ∧ ¬ s.g.Reserved w.dst) :
     OtherStepP A Ψ Q P hf c p s s' ∨
-      (∃ s₂ : RunState, OtherStepP A Ψ Q P hf c p s s₂ ∧
+      (∃ s₂ : RunState, s₂.callWin = s'.callWin ∧ OtherStepP A Ψ Q P hf c p s s₂ ∧
         OtherStepP A Ψ Q P hf (fun _ => 0) (fun _ => 0) s₂ s' ∧
         ∃ t' a, s'.g.pend = s₂.g.pend.erase (.staleCheck t' a)) ∨
       (∃ t' w a k, k < w.out.length ∧ WriterLand A t' w a k s.g s'.g) := by
   rcases h.step.legacy with hP | ⟨g₂, t', a, hP, hc, hab, hm, e, hk⟩ | hpart
   · exact .inl (h.toP hP)
   · refine .inr (.inl (let H := h.toP₂ hP hc hab hm e ?_ ?_ ?_ ?_
-      ⟨_, H.1, H.2, t', a, congrArg GState.pend e⟩))
+      ⟨{ s' with g := g₂ }, rfl, H.1, H.2, t', a, congrArg GState.pend e⟩))
     · rw [e]
       rcases hk with ⟨hp2, -⟩ | ⟨w, hp2, -⟩
       · exact pend_ne_of_erase hm (by rw [hp2])

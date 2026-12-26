@@ -458,6 +458,104 @@ theorem GRunS.Seq.append_iff {A : AddrProfile} {Ψ : RetPolicy} {Q₀ Q P : Nat 
         cases h₁ with
         | own step a₁ a₂ a₃ rest => exact .own step a₁ a₂ a₃ (ih.mpr ⟨rest, h₂⟩)
 
+/-! ## No window of the call's at any cut -/
+
+/-- **No get window of the call's open at any cut** of the trace `tr` from
+`s₀` (trusted, docs/TRUST.md; GETWIN-2: the premise of `TempRunS`'s
+statements over `Discipline`): `RunState.callWin` is `none` at the start and after every
+step. `TempRunS` admits the call's own gets (`OwnStepS.get`), and a cut
+inside a `.call`-lent window is outside `Discipline`
+(`DisciplineP.noCallLoan`), so those statements hold of the runs with no
+window open. Every run the relation admitted before the get arm satisfies
+it (`GRunS.Seq.noWin`: from `callWin = none`, with no own step a get), and
+only those (`RunStep.NoWin.noGet`). -/
+abbrev RunStep.NoWin (s₀ : RunState) (tr : List RunStep) : Prop :=
+  s₀.callWin = none ∧ ∀ st ∈ tr, st.post.callWin = none
+
+/-- **No own step of the trace is a get of the call's** (trusted,
+docs/TRUST.md; GETWIN-2: the premise of `GRunS.Seq.noWin`): no own step of `tr` from `s` is an `OwnGet`
+transition, at any writer attribution. -/
+def RunStep.NoGet (A : AddrProfile) (Q : Nat → Prop) (tid : Nat) (hf : Nat → Nat) :
+    RunState → List RunStep → Prop
+  | _, [] => True
+  | s, st :: tr => (st.own = true → ¬ ∃ x w cw, OwnGet A Q tid cw hf st.c st.p s st.post x w) ∧
+      RunStep.NoGet A Q tid hf st.post tr
+
+/-- A get of the call's is at or into a window: one of its ends has the
+call's window open. -/
+theorem OwnGet.not_noWin {A : AddrProfile} {Q : Nat → Prop} {tid : Nat} {cw : Nat → Prop}
+    {hf c p : Nat → Nat} {s s' : RunState} {x w : Nat} (h : OwnGet A Q tid cw hf c p s s' x w)
+    (hw : s.callWin = none) (hw' : s'.callWin = none) : False := by
+  rcases h.phase with ⟨-, e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩
+  · rw [hw'] at e; cases e
+  · rw [hw] at e; cases e
+  · rw [hw] at e; cases e
+
+/-- **A sequenced run with no own get opens no window** (`RunStep.NoWin`):
+from `callWin = none`, an own step that is no get leaves it `none`
+(`OwnStepS.win`: a step at or into a window is the call's get), and another thread's keeps it (`OtherStepT.callWin`). So every run
+the relation admitted before the get arm satisfies `RunStep.NoWin`. -/
+theorem GRunS.Seq.noWin {A : AddrProfile} {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} {tid : Nat}
+    {hf : Nat → Nat} {W : List Nat} {s : RunState} {tr : List RunStep}
+    (h : GRunS.Seq A Ψ Q₀ Q P tid hf W s tr) (h0 : s.callWin = none)
+    (hn : RunStep.NoGet A Q tid hf s tr) : RunStep.NoWin s tr := by
+  induction h with
+  | done => exact ⟨h0, fun _ h => by cases h⟩
+  | @own W c p s s₁ tr step _ _ _ _ ih =>
+    unfold RunStep.NoGet at hn
+    have h1 : s₁.callWin = none := by
+      cases e : s₁.callWin with
+      | none => rfl
+      | some y =>
+        obtain ⟨x, w, hg⟩ := step.win (.inr (by rw [e]; rfl))
+        exact (hn.1 rfl ⟨x, w, _, hg⟩).elim
+    obtain ⟨-, hr⟩ := ih h1 hn.2
+    refine ⟨h0, fun st hst => ?_⟩
+    rcases List.mem_cons.mp hst with rfl | hst
+    · exact h1
+    · exact hr st hst
+  | @env W c p s s₁ tr step _ ih =>
+    unfold RunStep.NoGet at hn
+    have h1 : s₁.callWin = none := step.callWin.trans h0
+    obtain ⟨-, hr⟩ := ih h1 hn.2
+    refine ⟨h0, fun st hst => ?_⟩
+    rcases List.mem_cons.mp hst with rfl | hst
+    · exact h1
+    · exact hr st hst
+
+/-- **A trace with no window open at any cut has no own get** (the converse
+of `GRunS.Seq.noWin`, at a start with no window): a get of the call's has
+a window at one end (`OwnGet.not_noWin`). So, for a sequenced run,
+`RunStep.NoWin` holds exactly of the runs with no window at the start and
+no own get. -/
+theorem RunStep.NoWin.noGet {A : AddrProfile} {Q : Nat → Prop} {tid : Nat} {hf : Nat → Nat}
+    {s : RunState} {tr : List RunStep} (h : RunStep.NoWin s tr) : RunStep.NoGet A Q tid hf s tr := by
+  induction tr generalizing s with
+  | nil => unfold RunStep.NoGet; trivial
+  | cons st tr ih =>
+    have h1 : st.post.callWin = none := h.2 st (by simp)
+    unfold RunStep.NoGet
+    exact ⟨fun _ ⟨_, _, _, hg⟩ => hg.not_noWin h.1 h1, ih ⟨h1, fun st' hs => h.2 st' (.tail _ hs)⟩⟩
+
+/-- No window at any cut of a longer trace: none at the shorter one's, at
+its last state, and after the step. -/
+theorem RunStep.NoWin.split {s₀ s : RunState} {tr : List RunStep} {st : RunStep}
+    (h : RunStep.NoWin s₀ (tr ++ [st])) (hl : RunStep.last s₀ tr = s) :
+    RunStep.NoWin s₀ tr ∧ s.callWin = none ∧ st.post.callWin = none := by
+  have h₁ : RunStep.NoWin s₀ tr := ⟨h.1, fun st' hs => h.2 st' (List.mem_append_left _ hs)⟩
+  refine ⟨h₁, ?_, h.2 st (by simp)⟩
+  subst hl
+  rcases List.eq_nil_or_concat tr with rfl | ⟨tr', st', rfl⟩
+  · exact h.1
+  · rw [List.concat_eq_append, RunStep.last_append]; exact h₁.2 st' (by simp)
+
+/-- No window at the last state of a trace with none at any cut. -/
+theorem RunStep.NoWin.last {s₀ : RunState} {tr : List RunStep} (h : RunStep.NoWin s₀ tr) :
+    (RunStep.last s₀ tr).callWin = none := by
+  rcases List.eq_nil_or_concat tr with rfl | ⟨tr', st', rfl⟩
+  · exact h.1
+  · rw [List.concat_eq_append, RunStep.last_append]; exact h.2 st' (by simp)
+
 /-! ## A step of the call's attributing it no writer -/
 
 theorem List.count_map_ite_ne {α : Type} [DecidableEq α] {l : List α} {x y : α} (hx : x ∈ l)
@@ -589,12 +687,9 @@ section NoWriter
 
 variable {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {hf c p : Nat → Nat} {s s' : RunState}
 
-/-- **The call's own step attributing it no writer**: a legacy step
-(`OwnStepM`) at some bytes on both sides (the bytes as the step leaves
-them, or, for an adoption with the size word ahead, its encoded bytes on
-both sides), a passed test's record opened, a checked landing or a stale
-skip. -/
-theorem OwnStepS.nil_cases (h : OwnStepS A Ψ Q₀ Q tid (fun _ => False) hf c p s s') :
+/-- **The call's own step attributing it no writer, its get included**: the
+forms of `OwnStepS.nil_cases`, or a get of the call's (`OwnStepS.get`). -/
+theorem OwnStepS.nil_casesG (h : OwnStepS A Ψ Q₀ Q tid (fun _ => False) hf c p s s') :
     (∃ r r' : ByteReader, OwnStepM A Ψ Q₀ Q hf c p { s with g := { s.g with rd := r } }
         { s' with g := { s'.g with rd := r' } }) ∨
       (∃ a, s'.g = { s.g with pend := .staleCheck tid a :: s.g.pend } ∧ s'.mine = s.mine ∧
@@ -602,7 +697,8 @@ theorem OwnStepS.nil_cases (h : OwnStepS A Ψ Q₀ Q tid (fun _ => False) hf c p
       (∃ a n, CheckedLand A tid a n s.g s'.g ∧ c = (fun _ => 0) ∧
         p = (fun q => if q = a then n else 0) ∧ s'.mine = (fun q => s.mine q + p q)) ∨
       (∃ a n, StaleSkip A a n s.g s'.g ∧ c = (fun _ => 0) ∧
-        p = (fun q => if q = a then n else 0) ∧ s'.mine = (fun q => s.mine q + p q)) := by
+        p = (fun q => if q = a then n else 0) ∧ s'.mine = (fun q => s.mine q + p q)) ∨
+      (∃ x w, OwnGet A Q tid (fun _ => False) hf c p s s' x w) := by
   have leg : OwnStepM A Ψ Q₀ Q hf c p s s' → ∃ r r' : ByteReader,
       OwnStepM A Ψ Q₀ Q hf c p { s with g := { s.g with rd := r } }
         { s' with g := { s'.g with rd := r' } } := fun hm => ⟨s.g.rd, s'.g.rd, hm⟩
@@ -645,49 +741,96 @@ theorem OwnStepS.nil_cases (h : OwnStepS A Ψ Q₀ Q tid (fun _ => False) hf c p
   | @land a n step hc hp _ mine _ _ _ =>
     subst hc hp; exact .inr (.inr (.inl ⟨a, n, step, rfl, rfl, mine⟩))
   | @staleSkip a n step hc hp _ mine _ _ _ =>
-    subst hc hp; exact .inr (.inr (.inr ⟨a, n, step, rfl, rfl, mine⟩))
+    subst hc hp; exact .inr (.inr (.inr (.inl ⟨a, n, step, rfl, rfl, mine⟩)))
   | writer step own =>
     exact absurd (fun op => Classical.byContradiction fun hne => by
       obtain ⟨_, -, hf⟩ := own op hne; exact hf) step.pend_ne
   | writerSettle _ own => exact own.elim
   | writerLand _ own => exact own.elim
+  | get hg => exact .inr (.inr (.inr (.inr ⟨_, _, hg⟩)))
+
+/-- **The call's own step attributing it no writer**: a legacy step
+(`OwnStepM`) at some bytes on both sides (the bytes as the step leaves
+them, or, for an adoption with the size word ahead, its encoded bytes on
+both sides), a passed test's record opened, a checked landing or a stale
+skip; no window of the call's open at either end (`RunStep.NoWin`), so
+no get (`OwnStepS.nil_casesG` for the form with it). -/
+theorem OwnStepS.nil_cases (h : OwnStepS A Ψ Q₀ Q tid (fun _ => False) hf c p s s')
+    (hw : s.callWin = none) (hw' : s'.callWin = none) :
+    (∃ r r' : ByteReader, OwnStepM A Ψ Q₀ Q hf c p { s with g := { s.g with rd := r } }
+        { s' with g := { s'.g with rd := r' } }) ∨
+      (∃ a, s'.g = { s.g with pend := .staleCheck tid a :: s.g.pend } ∧ s'.mine = s.mine ∧
+        s'.mineTok = s.mineTok ∧ s'.hfTok = s.hfTok ∧ c = (fun _ => 0) ∧ p = (fun _ => 0)) ∨
+      (∃ a n, CheckedLand A tid a n s.g s'.g ∧ c = (fun _ => 0) ∧
+        p = (fun q => if q = a then n else 0) ∧ s'.mine = (fun q => s.mine q + p q)) ∨
+      (∃ a n, StaleSkip A a n s.g s'.g ∧ c = (fun _ => 0) ∧
+        p = (fun q => if q = a then n else 0) ∧ s'.mine = (fun q => s.mine q + p q)) := by
+  rcases h.nil_casesG with h | h | h | h | ⟨_, _, hg⟩
+  · exact .inl h
+  · exact .inr (.inl h)
+  · exact .inr (.inr (.inl h))
+  · exact .inr (.inr (.inr h))
+  · exact (hg.not_noWin hw hw').elim
 
 /-- The call's references after its own step attributing it no writer:
 moved by what it consumed and produced. -/
 theorem OwnStepS.nil_mine (h : OwnStepS A Ψ Q₀ Q tid (fun _ => False) hf c p s s') :
     s'.mine = fun q => s.mine q + p q - c q := by
-  rcases h.nil_cases with ⟨r, r', hm⟩ | ⟨_, -, hm, -, -, rfl, rfl⟩ | ⟨_, _, -, rfl, -, hm⟩ |
-      ⟨_, _, -, rfl, -, hm⟩
+  rcases h.nil_casesG with ⟨r, r', hm⟩ | ⟨_, -, hm, -, -, rfl, rfl⟩ | ⟨_, _, -, rfl, -, hm⟩ |
+      ⟨_, _, -, rfl, -, hm⟩ | ⟨_, _, hg⟩
   · exact hm.mine_eq
   · rw [hm]; funext q; simp
   · rw [hm]; funext q; simp
   · rw [hm]; funext q; simp
+  · rw [hg.mine, hg.hc]; funext q; simp
 
 /-- What the call's own step attributing it no writer consumed it held. -/
 theorem OwnStepS.nil_consumed (h : OwnStepS A Ψ Q₀ Q tid (fun _ => False) hf c p s s') :
     ∀ q, c q ≤ s.mine q := by
-  rcases h.nil_cases with ⟨r, r', hm⟩ | ⟨_, -, -, -, -, rfl, -⟩ | ⟨_, _, -, rfl, -⟩ |
-      ⟨_, _, -, rfl, -⟩
+  rcases h.nil_casesG with ⟨r, r', hm⟩ | ⟨_, -, -, -, -, rfl, -⟩ | ⟨_, _, -, rfl, -⟩ |
+      ⟨_, _, -, rfl, -⟩ | ⟨_, _, hg⟩
   · exact hm.consumed
-  all_goals exact fun _ => Nat.zero_le _
+  · exact fun _ => Nat.zero_le _
+  · exact fun _ => Nat.zero_le _
+  · exact fun _ => Nat.zero_le _
+  · rw [hg.hc]; exact fun _ => Nat.zero_le _
 
 /-- The call's own step attributing it no writer starts none. -/
 theorem OwnStepS.nil_noStart (h : OwnStepS A Ψ Q₀ Q tid (fun _ => False) hf c p s s')
     (hinv : s.g.Inv) : ∀ w ∈ s'.g.writers, w.dst ∈ s.g.writers.map (·.dst) := by
   intro w hw
   suffices e : s'.g.writers = s.g.writers from List.mem_map_of_mem (e ▸ hw)
-  rcases h.nil_cases with ⟨r, r', hm⟩ | ⟨b, hg, -⟩ | ⟨b, n, hl, -⟩ | ⟨b, n, hl, -⟩
+  rcases h.nil_casesG with ⟨r, r', hm⟩ | ⟨b, hg, -⟩ | ⟨b, n, hl, -⟩ | ⟨b, n, hl, -⟩ | ⟨_, _, hg⟩
   · unfold GState.writers
     rw [show s'.g.pend = s.g.pend from hm.pend_eq hinv]
   · rw [hg]; unfold GState.writers; exact List.filterMap_cons_none rfl
   · exact hl.writers
   · exact hl.writers
+  · exact hg.writers
 
 /-- The call's own step attributing it no writer keeps every ledger
-entry that discounts no edge. -/
+entry that discounts no edge, at the call's window closed at one end
+(`hw`): a get there opens or closes its window, keeping the ledger
+(`PendStepX.open_inv`, `close_inv`); the other arms run with the window
+closed (`OwnStepS.noWin_of_not_get`). -/
 theorem OwnStepS.nil_count_le (h : OwnStepS A Ψ Q Q tid (fun _ => False) hf c p s s')
+    (hw : s.callWin = none ∨ s'.callWin = none)
     (hinv : s.g.Inv) {y : InFlight} (hy : y.src = none) : s.g.L.count y ≤ s'.g.L.count y := by
-  rcases h.nil_cases with ⟨r, r', hm⟩ | ⟨b, hg, -⟩ | ⟨b, n, hl, -⟩ | ⟨b, n, hl, -⟩
+  by_cases hg : ∃ x w, OwnGet A Q tid (fun _ => False) hf c p s s' x w
+  · -- a get's opening or restore keeps the ledger; its advance has the
+    -- window open at both ends
+    obtain ⟨x, w, g⟩ := hg
+    obtain ⟨cg, pg, hst⟩ := g.step
+    rcases g.phase with ⟨-, -, -, l, e, -⟩ | ⟨e₁, e₂, -⟩ | ⟨-, -, -, l, hm, e, -⟩
+    · obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, hL, -⟩ := hst.open_inv e
+      exact Nat.le_of_eq (by rw [hL])
+    · rcases hw with hw | hw
+      · rw [hw] at e₁; cases e₁
+      · rw [hw] at e₂; cases e₂
+    · obtain ⟨-, -, -, -, -, -, -, -, hL, -⟩ := hst.close_inv hm e
+      exact Nat.le_of_eq (by rw [hL])
+  obtain ⟨hw, hw'⟩ := h.noWin_of_not_get fun x w g => hg ⟨x, w, g⟩
+  rcases h.nil_cases hw hw' with ⟨r, r', hm⟩ | ⟨b, hg, -⟩ | ⟨b, n, hl, -⟩ | ⟨b, n, hl, -⟩
   · exact OwnStep.count_le hm hinv hy
   · exact Nat.le_of_eq (by rw [hg])
   · obtain ⟨-, -, -, -, -, -, -, -, hL, -⟩ := hl.facts
@@ -697,13 +840,14 @@ theorem OwnStepS.nil_count_le (h : OwnStepS A Ψ Q Q tid (fun _ => False) hf c p
 
 /-- **The call's own step attributing it no writer keeps a holder it does
 not touch** (`OwnStep.keepHolder`; a passed test's record, a checked
-landing or a stale skip at another object leaves it as it was). -/
-theorem OwnStepS.nil_keepHolder (h : OwnStepS A Ψ Q Q tid (fun _ => False) hf c p s s')
+landing or a stale skip at another object leaves it as it was). No window of the call's open at either end (`GRunS.Seq.noWin`). -/
+theorem OwnStepS.nil_keepHolderNoWin (h : OwnStepS A Ψ Q Q tid (fun _ => False) hf c p s s')
+    (hw : s.callWin = none) (hw' : s'.callWin = none)
     (hd : Discipline Q hf s) {q : Nat} (hx : Holder s q) (hc : c q = 0) (hp : p q = 0)
     (hH : s'.g.V.heap q = s.g.V.heap q) : Holder s' q := by
-  rcases h.nil_cases with ⟨r, r', hm⟩ | ⟨b, hg, hmine, -, -, rfl, rfl⟩ | ⟨b, n, hl, rfl, rfl, hmine⟩ |
+  rcases h.nil_cases hw hw' with ⟨r, r', hm⟩ | ⟨b, hg, hmine, -, -, rfl, rfl⟩ | ⟨b, n, hl, rfl, rfl, hmine⟩ |
       ⟨b, n, hl, rfl, rfl, hmine⟩
-  · exact OwnStep.keepHolder hm (DisciplineS.iff_nil.mp ((DisciplineS.iff_nil.mpr hd).withRd r)) hx hc
+  · exact OwnStep.keepHolder hm (DisciplineP.withRd hd r) hx hc
       hp hH
   · exact hx.frame (by rw [hg]) (fun y oy hy => ⟨oy, by rw [hg] at hy; exact hy, rfl⟩) (by rw [hg])
       (by rw [hmine]) (fun x _ => by rw [hg])
@@ -738,12 +882,13 @@ theorem OwnStepS.nil_keepHolder (h : OwnStepS A Ψ Q Q tid (fun _ => False) hf c
 
 /-- **The call's own step attributing it no writer: an object it
 allocates whose one reference it holds is a holder of its**
-(`OwnStep.newHolder`: no other form allocates). -/
-theorem OwnStepS.nil_newHolder (h : OwnStepS A Ψ Q Q tid (fun _ => False) hf c p s s')
+(`OwnStep.newHolder`: no other form allocates). No window of the call's open at either end (`GRunS.Seq.noWin`). -/
+theorem OwnStepS.nil_newHolderNoWin (h : OwnStepS A Ψ Q Q tid (fun _ => False) hf c p s s')
+    (hw : s.callWin = none) (hw' : s'.callWin = none)
     (hd : Discipline Q hf s) {q : Nat} {o' : Obj} (hq0 : s.g.V.heap q = none)
     (hq1 : s'.g.V.heap q = some o') (hrc : o'.1.rc = 1) (hp : p q = 1) : Holder s' q := by
-  rcases h.nil_cases with ⟨r, r', hm⟩ | ⟨b, hg, -⟩ | ⟨b, n, hl, -⟩ | ⟨b, n, hl, -⟩
-  · exact OwnStep.newHolder hm (DisciplineS.iff_nil.mp ((DisciplineS.iff_nil.mpr hd).withRd r)) hq0 hq1
+  rcases h.nil_cases hw hw' with ⟨r, r', hm⟩ | ⟨b, hg, -⟩ | ⟨b, n, hl, -⟩ | ⟨b, n, hl, -⟩
+  · exact OwnStep.newHolder hm (DisciplineP.withRd hd r) hq0 hq1
       hrc hp
   · rw [hg] at hq1
     change s.g.V.heap q = some o' at hq1
@@ -766,7 +911,7 @@ theorem OtherStepT.nil_frame {Ψ : RetPolicy} {Q : Nat → Prop} {t : Nat} {cw :
         s.g.L.count y ≤ s'.g.L.count y) := by
   have hwf : ∀ w ∈ s.g.writers, w.dst ∉ s.g.D ∧ ¬ s.g.Reserved w.dst := fun w hw =>
     ⟨(hd.pendingEdge.wf w hw).notD, (hd.pendingEdge.wf w hw).notReserved⟩
-  rcases h.legacy hwf with hP | ⟨s₂, hP₁, hP₂, -⟩ | ⟨t', w, b, k, -, hl⟩
+  rcases h.legacy hwf with hP | ⟨s₂, -, hP₁, hP₂, -⟩ | ⟨t', w, b, k, -, hl⟩
   · exact ⟨fun q hq => OtherStep.keepHolder hP hd hq, fun y hy he hi => OtherStep.count_le hP hd hy he hi⟩
   · have hd₂ := (OtherStep.discipline hP₁ hd).2.1
     refine ⟨fun q hq => ?_, fun y hy he hi =>
@@ -851,11 +996,31 @@ section NoWriterBand
 variable {Ψ : RetPolicy} {Q : Nat → Prop} {tid : Nat} {hf c p : Nat → Nat} {s s' : RunState}
 
 /-- **The call's own step attributing it no writer writes no protected
-count it finds single-threaded** (`OwnStep.stQ`). -/
-theorem OwnStepS.nil_stQ (h : OwnStepS A Ψ Q Q tid (fun _ => False) hf c p s s') :
+count it finds single-threaded** (`OwnStep.stQ`), at the call's window
+closed at one end (`hw`): a get there opens or closes its window, writing
+only its ref's slot, which the call does not protect (`OwnGet.notQ`); the
+other arms run with the window closed (`OwnStepS.noWin_of_not_get`). -/
+theorem OwnStepS.nil_stQ (h : OwnStepS A Ψ Q Q tid (fun _ => False) hf c p s s')
+    (hw : s.callWin = none ∨ s'.callWin = none) :
     ∀ x o, Q x → s.g.V.heap x = some o → 0 < o.1.rc → s'.g.V.heap x = s.g.V.heap x := by
   intro x o hx ho hpos
-  rcases h.nil_cases with ⟨r, r', hm⟩ | ⟨b, hg, -⟩ | ⟨b, n, hl, -⟩ | ⟨b, n, hl, -⟩
+  by_cases hg : ∃ r w, OwnGet A Q tid (fun _ => False) hf c p s s' r w
+  · -- a get's opening or restore writes only its receiver's slot, and the
+    -- receiver is not protected (`OwnGet.notQ`); its advance has the window
+    -- open at both ends
+    obtain ⟨r, w, g⟩ := hg
+    obtain ⟨cg, pg, hst⟩ := g.step
+    have hxr : x ≠ r := fun e => g.notQ (e ▸ hx)
+    rcases g.phase with ⟨-, -, -, l, e, -⟩ | ⟨e₁, e₂, -⟩ | ⟨-, -, -, l, hm, e, -⟩
+    · obtain ⟨hh, size, -, -, -, -, -, -, -, -, hV, -⟩ := hst.open_inv e
+      rw [hV]; simp [LeanHeap.set, hxr]
+    · rcases hw with hw | hw
+      · rw [hw] at e₁; cases e₁
+      · rw [hw] at e₂; cases e₂
+    · obtain ⟨hh, size, -, -, -, -, hV, -⟩ := hst.close_inv hm e
+      rw [hV]; simp [LeanHeap.set, hxr]
+  obtain ⟨hw, hw'⟩ := h.noWin_of_not_get fun r w g => hg ⟨r, w, g⟩
+  rcases h.nil_cases hw hw' with ⟨r, r', hm⟩ | ⟨b, hg, -⟩ | ⟨b, n, hl, -⟩ | ⟨b, n, hl, -⟩
   · exact OwnStep.stQ hm x o hx ho hpos
   · rw [hg]
   · obtain ⟨hoth, hself, -⟩ := hl.facts
@@ -866,12 +1031,13 @@ theorem OwnStepS.nil_stQ (h : OwnStepS A Ψ Q Q tid (fun _ => False) hf c p s s'
 
 /-- **The call's own step attributing it no writer keeps a protected count
 multi-threaded** (`Rely` for a legacy step, `CheckedLand.mtBand`, the heap
-kept by a test or a stale skip). -/
-theorem OwnStepS.nil_mtBand (h : OwnStepS A Ψ Q Q tid (fun _ => False) hf c p s s')
+kept by a test or a stale skip). No window of the call's open at either end (`GRunS.Seq.noWin`). -/
+theorem OwnStepS.nil_mtBandNoWin (h : OwnStepS A Ψ Q Q tid (fun _ => False) hf c p s s')
+    (hw : s.callWin = none) (hw' : s'.callWin = none)
     (hd : Discipline Q hf s) {a : Nat} (hQ : Q a) (hb : s.g.MtBand a) : s'.g.MtBand a := by
-  rcases h.nil_cases with ⟨r, r', hm⟩ | ⟨b, hg, -⟩ | ⟨b, n, hl, -⟩ | ⟨b, n, hl, -⟩
+  rcases h.nil_cases hw hw' with ⟨r, r', hm⟩ | ⟨b, hg, -⟩ | ⟨b, n, hl, -⟩ | ⟨b, n, hl, -⟩
   · obtain ⟨hr, hd', -⟩ :=
-      OwnStep.discipline hm (DisciplineS.iff_nil.mp ((DisciplineS.iff_nil.mpr hd).withRd r))
+      OwnStep.discipline hm (DisciplineP.withRd hd r)
     exact hb.rely hQ hr (hd'.present a hQ)
   · rw [hg]; exact hb
   · exact hl.mtBand hb
@@ -888,7 +1054,7 @@ theorem OtherStepT.nil_mtBand {Ψ : RetPolicy} {Q : Nat → Prop} {t : Nat} {cw 
     (hd : Discipline Q hf s) {a : Nat} (hQ : Q a) (hb : s.g.MtBand a) : s'.g.MtBand a := by
   have hwf : ∀ w ∈ s.g.writers, w.dst ∉ s.g.D ∧ ¬ s.g.Reserved w.dst := fun w hw =>
     ⟨(hd.pendingEdge.wf w hw).notD, (hd.pendingEdge.wf w hw).notReserved⟩
-  rcases h.legacy hwf with hP | ⟨s₂, hP₁, hP₂, -⟩ | ⟨t', w, b, k, -, hl⟩
+  rcases h.legacy hwf with hP | ⟨s₂, -, hP₁, hP₂, -⟩ | ⟨t', w, b, k, -, hl⟩
   · obtain ⟨hr, hd', -⟩ := OtherStep.discipline hP hd
     exact hb.rely hQ hr (hd'.present a hQ)
   · obtain ⟨hr₁, hd₂, -⟩ := OtherStep.discipline hP₁ hd
@@ -911,28 +1077,112 @@ theorem TempRunS.last_eq {tr : List RunStep} {log : List TempEv} {S : List Nat} 
     RunStep.last s₀ tr = s := by
   induction h <;> first | rfl | exact RunStep.last_append _ _ _
 
-/-- The sequencing witness at the call's own step attributing it no
-writer, from no writer of the call's: the discipline after it, still no
-writer of the call's (`DisciplineS.ownStepS`). -/
-theorem TempRunS.ownSeq {tr : List RunStep} {c p : Nat → Nat} {s s' : RunState}
+/-- **The sequencing witness at the call's own step attributing it no
+writer, from no writer of the call's, over `DisciplineS`**: the discipline
+after it, still no writer of the call's (`DisciplineS.ownStepS`). -/
+theorem TempRunS.ownSeqS {tr : List RunStep} {c p : Nat → Nat} {s s' : RunState}
     (hseq : GRunS.Seq A Ψ Q Q (fun _ => False) tid hf [] s₀ (tr ++ [⟨true, c, p, s'⟩]))
     (hl : RunStep.last s₀ tr = s) (hW : GRunS.endW [] s₀ tr = [])
-    (hs : OwnStepS A Ψ Q Q tid (fun _ => False) hf c p s s') (hd : Discipline Q hf s) :
-    Discipline Q hf s' ∧ GRunS.endW [] s₀ (tr ++ [⟨true, c, p, s'⟩]) = [] := by
+    (hs : OwnStepS A Ψ Q Q tid (fun _ => False) hf c p s s')
+    (hd : DisciplineS Q (fun _ => False) hf [] s) :
+    DisciplineS Q (fun _ => False) hf [] s' ∧ GRunS.endW [] s₀ (tr ++ [⟨true, c, p, s'⟩]) = [] := by
   obtain ⟨-, h₂⟩ := GRunS.Seq.append_iff.mp hseq
   rw [hW, hl] at h₂
   have hcw : s.g.callW [] s'.g = [] := GState.callW_nil (hs.nil_noStart hd.inv)
   refine ⟨?_, by rw [GRunS.endW_append, hW, hl]; exact hcw⟩
   cases h₂ with
   | own step _ _ _ _ =>
-    have hdS := DisciplineS.ownStepS (DisciplineS.iff_nil.mpr hd) step (fun _ h => h)
-      (fun _ h h' => absurd h h')
+    have hdS := DisciplineS.ownStepS hd step (fun _ h => h) (fun _ h h' => absurd h h')
     rw [hcw] at hdS
-    exact DisciplineS.iff_nil.mp hdS
+    exact hdS
 
-/-- The sequencing witness at another thread's step, from no writer of
-the call's: the discipline after it (`DisciplineS.otherStepT`), still no
-writer of the call's, the holders and the ledger's skips kept
+/-- The sequencing witness at the call's own step attributing it no
+writer, from no writer of the call's, the call's window closed after it:
+the discipline after it, still no writer of the call's
+(`TempRunS.ownSeqS`). The start is a state of `DisciplineS`
+(`DisciplineP.cases_win`): at a window open there on a ref with no record
+the call's loan funds, the call's own step would be its get
+(`OwnStepS.win`), which advances or closes a record its loan funds
+(`OwnGet.phase`). So a get closing a window the call opened, funded, is
+covered, its start a state of `Discipline` when no record is call-lent
+(a `.persistent` lender). -/
+theorem TempRunS.ownSeq {tr : List RunStep} {c p : Nat → Nat} {s s' : RunState}
+    (hseq : GRunS.Seq A Ψ Q Q (fun _ => False) tid hf [] s₀ (tr ++ [⟨true, c, p, s'⟩]))
+    (hl : RunStep.last s₀ tr = s) (hW : GRunS.endW [] s₀ tr = [])
+    (hs : OwnStepS A Ψ Q Q tid (fun _ => False) hf c p s s')
+    (hw' : s'.callWin = none) (hd : Discipline Q hf s) :
+    Discipline Q hf s' ∧ GRunS.endW [] s₀ (tr ++ [⟨true, c, p, s'⟩]) = [] := by
+  rcases DisciplineP.cases_win hd with hdS | ⟨x, hx, h0⟩
+  · obtain ⟨h₁, h₂⟩ := TempRunS.ownSeqS hseq hl hW hs hdS
+    exact ⟨(DisciplineS.iff_nil hw').mp h₁, h₂⟩
+  · exfalso
+    obtain ⟨-, h₂⟩ := GRunS.Seq.append_iff.mp hseq
+    rw [hW, hl] at h₂
+    cases h₂ with
+    | own step _ _ _ _ =>
+      obtain ⟨x', w, g⟩ := step.win (.inl (by simp [hx]))
+      rcases g.phase with ⟨e, -⟩ | ⟨e, -, -, _, _, _, hm, -, -, hcl⟩ | ⟨e, -, -, _, hm, -, hcl⟩
+      · rw [hx] at e; cases e
+      · rw [hx] at e; cases e
+        exact h0 _ _ _ hm hcl
+      · rw [hx] at e; cases e
+        exact h0 _ _ _ hm hcl
+
+/-- **The sequencing witness at another thread's step, from no writer of
+the call's, over `DisciplineS`**: the discipline after it
+(`DisciplineS.otherStepT`), still no writer of the call's, the call's
+references and window kept. -/
+theorem TempRunS.envSeqS {tr : List RunStep} {c p : Nat → Nat} {s s' : RunState}
+    (hseq : GRunS.Seq A Ψ Q Q (fun _ => False) tid hf [] s₀ (tr ++ [⟨false, c, p, s'⟩]))
+    (hl : RunStep.last s₀ tr = s) (hW : GRunS.endW [] s₀ tr = [])
+    (hd : DisciplineS Q (fun _ => False) hf [] s) :
+    DisciplineS Q (fun _ => False) hf [] s' ∧ GRunS.endW [] s₀ (tr ++ [⟨false, c, p, s'⟩]) = [] ∧
+      s'.mine = s.mine ∧ s'.callWin = s.callWin := by
+  obtain ⟨-, h₂⟩ := GRunS.Seq.append_iff.mp hseq
+  rw [hW, hl] at h₂
+  cases h₂ with
+  | env step _ =>
+    have hdS := DisciplineS.otherStepT step hd
+    rw [GState.keepW_nil] at hdS
+    exact ⟨hdS, by rw [GRunS.endW_append, hW, hl]; exact GState.keepW_nil _, step.mine_eq,
+      step.callWin⟩
+
+/-- **A step of the other threads with the call's window closed at both
+ends**: the same step (`OtherStepT` reads the window only in `callWin` and
+`callWinRec`; not trusted, a field copy). -/
+theorem OtherStepT.closeWin {Ψ : RetPolicy} {Q P : Nat → Prop} {t : Nat} {cw : Nat → Prop}
+    {hf c p : Nat → Nat} {s s' : RunState} (h : OtherStepT A Ψ Q P t cw hf c p s s') :
+    OtherStepT A Ψ Q P t cw hf c p { s with callWin := none } { s' with callWin := none } where
+  step := h.step
+  notCall := h.notCall
+  notPending := h.notPending
+  mine_eq := h.mine_eq
+  access := h.access
+  stores := h.stores
+  notHeld := h.notHeld
+  visibleGain := h.visibleGain
+  mineTok_eq := h.mineTok_eq
+  hfTok_eq := h.hfTok_eq
+  tokens := h.tokens
+  staleRule := h.staleRule
+  reserved := h.reserved
+  newReserved := h.newReserved
+  writerFrame := h.writerFrame
+  callMarks := h.callMarks
+  pend_eq := h.pend_eq
+  pendFrame := h.pendFrame
+  callChecks := h.callChecks
+  callWriters := h.callWriters
+  checkAccess := h.checkAccess
+  callWin := rfl
+  callWinRec _ e := by cases e
+  noCallLoan := h.noCallLoan
+
+/-- **The sequencing witness at another thread's step, from no writer of
+the call's**: the discipline after it (`DisciplineS.otherStepT`, at the
+states with the call's window closed: the discipline reads no window,
+`DisciplineP.setWin`, and the step is the same, `OtherStepT.closeWin`),
+still no writer of the call's, the holders and the ledger's skips kept
 (`OtherStepT.nil_frame`). -/
 theorem TempRunS.envSeq {tr : List RunStep} {c p : Nat → Nat} {s s' : RunState}
     (hseq : GRunS.Seq A Ψ Q Q (fun _ => False) tid hf [] s₀ (tr ++ [⟨false, c, p, s'⟩]))
@@ -945,10 +1195,74 @@ theorem TempRunS.envSeq {tr : List RunStep} {c p : Nat → Nat} {s s' : RunState
   rw [hW, hl] at h₂
   cases h₂ with
   | env step _ =>
-    have hdS := DisciplineS.otherStepT step (DisciplineS.iff_nil.mpr hd)
+    have hdS := DisciplineS.otherStepT step.closeWin
+      ((DisciplineS.iff_nil (s := { s with callWin := none }) rfl).mpr (hd.setWin none))
     rw [GState.keepW_nil] at hdS
-    exact ⟨DisciplineS.iff_nil.mp hdS, by rw [GRunS.endW_append, hW, hl]; exact GState.keepW_nil _,
-      (step.nil_frame hd).1, (step.nil_frame hd).2, step.mine_eq⟩
+    have hd' := ((DisciplineS.iff_nil (s := { s' with callWin := none }) rfl).mp hdS).setWin s'.callWin
+    exact ⟨hd', by rw [GRunS.endW_append, hW, hl]; exact GState.keepW_nil _, (step.nil_frame hd).1,
+      (step.nil_frame hd).2, step.mine_eq⟩
+
+/-- **The call's references along a labelled run over the split steps**,
+at any discipline or none: the call holds its open temporaries held
+directly beside the references it held at the start, and the holders stay
+other than `a` (`OwnStepS.nil_mine`, `nil_consumed`, which cover its get;
+another thread's step keeps the call's references). -/
+theorem TempRunS.mine_le {tr : List RunStep} {log : List TempEv} {S : List Nat}
+    {n : Nat} {k : Bool} {s : RunState}
+    (h : TempRunS A Ψ Q₀ Q P tid hf a s₀ S₀ n₀ k₀ tr log S n k s) (hS₀ : ∀ q ∈ S₀, q ≠ a) :
+    s₀.mine a + n ≤ s.mine a + n₀ ∧ ∀ q ∈ S, q ≠ a := by
+  induction h with
+  | done => exact ⟨by omega, hS₀⟩
+  | @incImm tr log S n s s' c p o _ hs _ hc hp _ ih =>
+    obtain ⟨hm, hS⟩ := ih
+    refine ⟨?_, hS⟩
+    rw [hs.nil_mine]; simp only [hc, hp, single_self]; omega
+  | @incCheck tr log S n s s' c p _ hs hx hrec ih =>
+    obtain ⟨hm, hS⟩ := ih
+    obtain ⟨rfl, rfl⟩ := hx.check_cp hrec
+    exact ⟨by rw [hs.nil_mine]; simpa using hm, hS⟩
+  | @incLand tr log S n s s' c p _ hs _ hc hp ih =>
+    obtain ⟨hm, hS⟩ := ih
+    refine ⟨?_, hS⟩
+    rw [hs.nil_mine]; simp only [hc, hp, single_self]; omega
+  | @incStale tr log S n s s' c p _ hs _ hc hp ih =>
+    obtain ⟨hm, hS⟩ := ih
+    refine ⟨?_, hS⟩
+    rw [hs.nil_mine]; simp only [hc, hp, single_self]; omega
+  | @dec tr log S n s s' c p o _ hs hc hp _ _ _ ih =>
+    obtain ⟨hm, hS⟩ := ih
+    have h1 := hs.nil_consumed a
+    rw [hc, single_self] at h1
+    refine ⟨?_, hS⟩
+    rw [hs.nil_mine]; simp only [hc, hp, single_self]; omega
+  | @own tr log S n s s' c p _ hs hca _ ih =>
+    obtain ⟨hm, hS⟩ := ih
+    refine ⟨?_, hS⟩
+    rw [hs.nil_mine]; simp only [hca]; omega
+  | @env tr log S n k s s' c p _ hs ih =>
+    obtain ⟨hm, hS⟩ := ih
+    obtain ⟨cw, hs⟩ := hs
+    exact ⟨by rw [hs.mine_eq]; exact hm, hS⟩
+  | @store tr log S n k q s s' c p o' _ hs hal hqa hq0 hq1 hk _ _ ih =>
+    obtain ⟨hm, hS⟩ := ih
+    obtain ⟨-, hc, hp, -, -⟩ := hal.adopt_new hq0 hq1
+    have h1 := hs.nil_consumed a
+    rw [hc, hk] at h1
+    refine ⟨?_, fun q' hq' => ?_⟩
+    · rw [hs.nil_mine]; simp only [hc, hp, hk, single_ne (Ne.symm hqa)]; omega
+    · rcases List.mem_cons.mp hq' with rfl | hq'
+      · exact hqa
+      · exact hS q' hq'
+  | @retire tr log S n q s s' c p o _ hs hqS hc _ _ hp _ ih =>
+    obtain ⟨hm, hS⟩ := ih
+    have hqa := hS q hqS
+    refine ⟨?_, fun q' h' => hS q' (List.mem_of_mem_erase h')⟩
+    rw [hs.nil_mine]; simp only [hc, hp, single_ne (Ne.symm hqa)]; omega
+  | @dropStored tr log S n q s s' c p o oa _ hs hqS hc hp _ _ _ _ _ _ _ ih =>
+    obtain ⟨hm, hS⟩ := ih
+    have hqa := hS q hqS
+    refine ⟨?_, fun q' h' => hS q' (List.mem_of_mem_erase h')⟩
+    rw [hs.nil_mine]; simp only [hc, hp, single_ne (Ne.symm hqa)]; omega
 
 /-- **Along a labelled run over the split steps, from a state of the
 ownership discipline whose incoming holders are distinct holders other
@@ -958,11 +1272,14 @@ no writer of the call's at any cut, the discipline holds, the
 temporaries' skips are entries of the ledger, the call holds its open
 temporaries held directly beside the references it held at the start,
 the open temporaries are those held directly and the holders' slots to
-`a`, and the holders stay the call's. -/
-theorem TempRunS.invW {tr : List RunStep} {log : List TempEv} {S : List Nat} {n : Nat} {k : Bool}
+`a`, and the holders stay the call's. With no window of the call's open at any cut (`RunStep.NoWin`, which
+every run without the call's get satisfies, `GRunS.Seq.noWin`); the
+statement with the window closed at the end only: `TempRunS.invW`
+(TempRunOnEmbed.lean). -/
+theorem TempRunS.invWNoWin {tr : List RunStep} {log : List TempEv} {S : List Nat} {n : Nat} {k : Bool}
     {s : RunState} (h : TempRunS A Ψ Q Q (fun _ => False) tid hf a s₀ S₀ n₀ k₀ tr log S n k s)
     (hd : Discipline Q hf s₀) (hS₀ : S₀.Nodup ∧ ∀ q ∈ S₀, Holder s₀ q ∧ q ≠ a) :
-    GRunS.Seq A Ψ Q Q (fun _ => False) tid hf [] s₀ tr →
+    RunStep.NoWin s₀ tr → GRunS.Seq A Ψ Q Q (fun _ => False) tid hf [] s₀ tr →
     GRunS.endW [] s₀ tr = [] ∧ Discipline Q hf s ∧
       (∀ y, (tempEvSkips a log).count y ≤ s.g.L.count y) ∧
       s₀.mine a + n ≤ s.mine a + n₀ ∧
@@ -970,11 +1287,12 @@ theorem TempRunS.invW {tr : List RunStep} {log : List TempEv} {S : List Nat} {n 
         n + edgesFrom s.g.V.heap S a ∧
       S.Nodup ∧ ∀ q ∈ S, Holder s q ∧ q ≠ a := by
   induction h with
-  | done => intro _; exact ⟨rfl, hd, by simp [tempEvSkips], by omega, by simp [tempExcess], hS₀⟩
+  | done => intro _ _; exact ⟨rfl, hd, by simp [tempEvSkips], by omega, by simp [tempExcess], hS₀⟩
   | @incImm tr log S n s s' c p o hr hs hx hc hp ho ih =>
-    intro hseq
-    obtain ⟨hW, hd', hT, hm, hE, hN, hS⟩ := ih (GRunS.Seq.append_iff.mp hseq).1
-    obtain ⟨hd'', hW'⟩ := TempRunS.ownSeq hseq hr.last_eq hW hs hd'
+    intro hnw hseq
+    obtain ⟨hnw₁, hw, hw'⟩ := hnw.split hr.last_eq
+    obtain ⟨hW, hd', hT, hm, hE, hN, hS⟩ := ih hnw₁ (GRunS.Seq.append_iff.mp hseq).1
+    obtain ⟨hd'', hW'⟩ := TempRunS.ownSeq hseq hr.last_eq hW hs hw' hd'
     obtain ⟨hH, hL⟩ := hx.incOne hc hp ho
     have hkeep : ∀ q ∈ S, s'.g.V.heap q = s.g.V.heap q := fun q hq => by
       rw [hH]; simp [LeanHeap.setRc, (hS q hq).2]
@@ -986,20 +1304,22 @@ theorem TempRunS.invW {tr : List RunStep} {log : List TempEv} {S : List Nat} {n 
     · rw [hs.nil_mine]; simp only [hc, hp, single_self]; omega
     · rw [edgesFrom_of_eq hkeep, List.map_append, tempExcess_append]
       simp [tempExcess, TempEv.ofInc_kind] at hE ⊢; omega
-    · exact hs.nil_keepHolder hd' (hS q hq).1 (hc q) (by rw [hp, single_ne (hS q hq).2]) (hkeep q hq)
+    · exact hs.nil_keepHolderNoWin hw hw' hd' (hS q hq).1 (hc q) (by rw [hp, single_ne (hS q hq).2]) (hkeep q hq)
   | @incCheck tr log S n s s' c p hr hs hx hrec ih =>
-    intro hseq
-    obtain ⟨hW, hd', hT, hm, hE, hN, hS⟩ := ih (GRunS.Seq.append_iff.mp hseq).1
-    obtain ⟨hd'', hW'⟩ := TempRunS.ownSeq hseq hr.last_eq hW hs hd'
+    intro hnw hseq
+    obtain ⟨hnw₁, hw, hw'⟩ := hnw.split hr.last_eq
+    obtain ⟨hW, hd', hT, hm, hE, hN, hS⟩ := ih hnw₁ (GRunS.Seq.append_iff.mp hseq).1
+    obtain ⟨hd'', hW'⟩ := TempRunS.ownSeq hseq hr.last_eq hW hs hw' hd'
     have hg := (hx.check_frame hrec).1
     obtain ⟨rfl, rfl⟩ := hx.check_cp hrec
     refine ⟨hW', hd'', fun y => by rw [hg]; exact hT y, by rw [hs.nil_mine]; simpa using hm,
       by rw [edgesFrom_of_eq (H := s.g.V.heap) (H' := s'.g.V.heap) fun q _ => by rw [hg]]; exact hE, hN,
-      fun q hq => ⟨hs.nil_keepHolder hd' (hS q hq).1 rfl rfl (by rw [hg]), (hS q hq).2⟩⟩
+      fun q hq => ⟨hs.nil_keepHolderNoWin hw hw' hd' (hS q hq).1 rfl rfl (by rw [hg]), (hS q hq).2⟩⟩
   | @incLand tr log S n s s' c p hr hs hl hc hp ih =>
-    intro hseq
-    obtain ⟨hW, hd', hT, hm, hE, hN, hS⟩ := ih (GRunS.Seq.append_iff.mp hseq).1
-    obtain ⟨hd'', hW'⟩ := TempRunS.ownSeq hseq hr.last_eq hW hs hd'
+    intro hnw hseq
+    obtain ⟨hnw₁, hw, hw'⟩ := hnw.split hr.last_eq
+    obtain ⟨hW, hd', hT, hm, hE, hN, hS⟩ := ih hnw₁ (GRunS.Seq.append_iff.mp hseq).1
+    obtain ⟨hd'', hW'⟩ := TempRunS.ownSeq hseq hr.last_eq hW hs hw' hd'
     obtain ⟨hoth, -, -, -, -, -, -, -, hL, -⟩ := hl.facts
     have hkeep : ∀ q ∈ S, s'.g.V.heap q = s.g.V.heap q := fun q hq => hoth q (hS q hq).2
     refine ⟨hW', hd'', fun y => ?_, ?_, ?_, hN, fun q hq => ⟨?_, (hS q hq).2⟩⟩
@@ -1008,11 +1328,12 @@ theorem TempRunS.invW {tr : List RunStep} {log : List TempEv} {S : List Nat} {n 
     · rw [hs.nil_mine]; simp only [hc, hp, single_self]; omega
     · rw [edgesFrom_of_eq hkeep, List.map_append, tempExcess_append]
       simp [tempExcess, TempEv.kind] at hE ⊢; omega
-    · exact hs.nil_keepHolder hd' (hS q hq).1 (hc q) (by rw [hp, single_ne (hS q hq).2]) (hkeep q hq)
+    · exact hs.nil_keepHolderNoWin hw hw' hd' (hS q hq).1 (hc q) (by rw [hp, single_ne (hS q hq).2]) (hkeep q hq)
   | @incStale tr log S n s s' c p hr hs hl hc hp ih =>
-    intro hseq
-    obtain ⟨hW, hd', hT, hm, hE, hN, hS⟩ := ih (GRunS.Seq.append_iff.mp hseq).1
-    obtain ⟨hd'', hW'⟩ := TempRunS.ownSeq hseq hr.last_eq hW hs hd'
+    intro hnw hseq
+    obtain ⟨hnw₁, hw, hw'⟩ := hnw.split hr.last_eq
+    obtain ⟨hW, hd', hT, hm, hE, hN, hS⟩ := ih hnw₁ (GRunS.Seq.append_iff.mp hseq).1
+    obtain ⟨hd'', hW'⟩ := TempRunS.ownSeq hseq hr.last_eq hW hs hw' hd'
     obtain ⟨hheap, -, -, -, -, -, -, hL, -⟩ := hl.facts
     have hkeep : ∀ q ∈ S, s'.g.V.heap q = s.g.V.heap q := fun q _ => by rw [hheap]
     refine ⟨hW', hd'', fun y => ?_, ?_, ?_, hN, fun q hq => ⟨?_, (hS q hq).2⟩⟩
@@ -1022,11 +1343,12 @@ theorem TempRunS.invW {tr : List RunStep} {log : List TempEv} {S : List Nat} {n 
     · rw [hs.nil_mine]; simp only [hc, hp, single_self]; omega
     · rw [edgesFrom_of_eq hkeep, List.map_append, tempExcess_append]
       simp [tempExcess, TempEv.kind] at hE ⊢; omega
-    · exact hs.nil_keepHolder hd' (hS q hq).1 (hc q) (by rw [hp, single_ne (hS q hq).2]) (hkeep q hq)
+    · exact hs.nil_keepHolderNoWin hw hw' hd' (hS q hq).1 (hc q) (by rw [hp, single_ne (hS q hq).2]) (hkeep q hq)
   | @dec tr log S n s s' c p o hr hs hc hp _ hH hL ih =>
-    intro hseq
-    obtain ⟨hW, hd', hT, hm, hE, hN, hS⟩ := ih (GRunS.Seq.append_iff.mp hseq).1
-    obtain ⟨hd'', hW'⟩ := TempRunS.ownSeq hseq hr.last_eq hW hs hd'
+    intro hnw hseq
+    obtain ⟨hnw₁, hw, hw'⟩ := hnw.split hr.last_eq
+    obtain ⟨hW, hd', hT, hm, hE, hN, hS⟩ := ih hnw₁ (GRunS.Seq.append_iff.mp hseq).1
+    obtain ⟨hd'', hW'⟩ := TempRunS.ownSeq hseq hr.last_eq hW hs hw' hd'
     have h1 := hs.nil_consumed a
     rw [hc, single_self] at h1
     obtain ⟨rc', -, hH⟩ := hH
@@ -1039,66 +1361,71 @@ theorem TempRunS.invW {tr : List RunStep} {log : List TempEv} {S : List Nat} {n 
     · rw [hs.nil_mine]; simp only [hc, hp, single_self]; omega
     · rw [edgesFrom_of_eq hkeep, List.map_append, tempExcess_append]
       simp [tempExcess, TempEv.kind] at hE ⊢; omega
-    · exact hs.nil_keepHolder hd' (hS q hq).1 (by rw [hc, single_ne (hS q hq).2]) (hp q) (hkeep q hq)
+    · exact hs.nil_keepHolderNoWin hw hw' hd' (hS q hq).1 (by rw [hc, single_ne (hS q hq).2]) (hp q) (hkeep q hq)
   | @own tr log S n s s' c p hr hs hca hfr ih =>
-    intro hseq
-    obtain ⟨hW, hd', hT, hm, hE, hN, hS⟩ := ih (GRunS.Seq.append_iff.mp hseq).1
-    obtain ⟨hd'', hW'⟩ := TempRunS.ownSeq hseq hr.last_eq hW hs hd'
-    refine ⟨hW', hd'', tempEvSkips_count_le hT fun y hy _ _ => hs.nil_count_le hd'.inv hy, ?_, ?_, hN,
-      fun q hq => ⟨hs.nil_keepHolder hd' (hS q hq).1 (hfr q hq).1 (hfr q hq).2.1 (hfr q hq).2.2,
+    intro hnw hseq
+    obtain ⟨hnw₁, hw, hw'⟩ := hnw.split hr.last_eq
+    obtain ⟨hW, hd', hT, hm, hE, hN, hS⟩ := ih hnw₁ (GRunS.Seq.append_iff.mp hseq).1
+    obtain ⟨hd'', hW'⟩ := TempRunS.ownSeq hseq hr.last_eq hW hs hw' hd'
+    refine ⟨hW', hd'', tempEvSkips_count_le hT fun y hy _ _ => hs.nil_count_le (.inl hw) hd'.inv hy, ?_, ?_, hN,
+      fun q hq => ⟨hs.nil_keepHolderNoWin hw hw' hd' (hS q hq).1 (hfr q hq).1 (hfr q hq).2.1 (hfr q hq).2.2,
         (hS q hq).2⟩⟩
     · rw [hs.nil_mine]; simp only [hca]; omega
     · rw [edgesFrom_of_eq fun q hq => (hfr q hq).2.2]; exact hE
   | @env tr log S n k s s' c p hr _ ih =>
-    intro hseq
-    obtain ⟨hW, hd', hT, hm, hE, hN, hS⟩ := ih (GRunS.Seq.append_iff.mp hseq).1
+    intro hnw hseq
+    obtain ⟨hnw₁, -, -⟩ := hnw.split hr.last_eq
+    obtain ⟨hW, hd', hT, hm, hE, hN, hS⟩ := ih hnw₁ (GRunS.Seq.append_iff.mp hseq).1
     obtain ⟨hd'', hW', hk, hcount, hmine⟩ := TempRunS.envSeq hseq hr.last_eq hW hd'
     refine ⟨hW', hd'', tempEvSkips_count_le hT hcount, by rw [hmine]; exact hm, ?_, hN,
       fun q hq => ⟨(hk q (hS q hq).1).1, (hS q hq).2⟩⟩
     rw [edgesFrom_of_eq fun q hq => (hk q (hS q hq).1).2]; exact hE
   | @store tr log S n k q s s' c p o' hr hs hal hqa hq0 hq1 hk _ hfr ih =>
-    intro hseq
-    obtain ⟨hW, hd', hT, hm, hE, hN, hS⟩ := ih (GRunS.Seq.append_iff.mp hseq).1
+    intro hnw hseq
+    obtain ⟨hnw₁, hw, hw'⟩ := hnw.split hr.last_eq
+    obtain ⟨hW, hd', hT, hm, hE, hN, hS⟩ := ih hnw₁ (GRunS.Seq.append_iff.mp hseq).1
     obtain ⟨hrc, hc, hp, hoff, -⟩ := hal.adopt_new hq0 hq1
-    obtain ⟨hd'', hW'⟩ := TempRunS.ownSeq hseq hr.last_eq hW hs hd'
+    obtain ⟨hd'', hW'⟩ := TempRunS.ownSeq hseq hr.last_eq hW hs hw' hd'
     have h1 := hs.nil_consumed a
     rw [hc, hk] at h1
     have hqS : q ∉ S := fun hq => by
       have := (hS q hq).1.isSome; rw [hq0] at this; cases this
     have hne : ∀ q' ∈ S, q' ≠ q := fun q' hq' e => hqS (e ▸ hq')
-    refine ⟨hW', hd'', tempEvSkips_count_le hT fun y hy _ _ => hs.nil_count_le hd'.inv hy, ?_, ?_,
+    refine ⟨hW', hd'', tempEvSkips_count_le hT fun y hy _ _ => hs.nil_count_le (.inl hw) hd'.inv hy, ?_, ?_,
       List.nodup_cons.mpr ⟨hqS, hN⟩, fun q' hq' => ?_⟩
     · rw [hs.nil_mine]; simp only [hc, hp, hk, single_ne (Ne.symm hqa)]; omega
     · rw [edgesFrom_cons, hq1, edgesFrom_of_eq fun q' hq' => hoff q' (hne q' hq')]
       simp only [Option.map_some, Option.getD_some, hk]
       push_cast at hE ⊢; omega
     · rcases List.mem_cons.mp hq' with rfl | hq'
-      · exact ⟨hs.nil_newHolder hd' hq0 hq1 hrc (by rw [hp, single_self]), hqa⟩
-      · exact ⟨hs.nil_keepHolder hd' (hS q' hq').1 (hfr q' hq') (by rw [hp, single_ne (hne q' hq')])
+      · exact ⟨hs.nil_newHolderNoWin hw hw' hd' hq0 hq1 hrc (by rw [hp, single_self]), hqa⟩
+      · exact ⟨hs.nil_keepHolderNoWin hw hw' hd' (hS q' hq').1 (hfr q' hq') (by rw [hp, single_ne (hne q' hq')])
           (hoff q' (hne q' hq')), (hS q' hq').2⟩
   | @retire tr log S n q s s' c p o hr hs hqS hc ho hq0 hp hfr ih =>
-    intro hseq
-    obtain ⟨hW, hd', hT, hm, hE, hN, hS⟩ := ih (GRunS.Seq.append_iff.mp hseq).1
-    obtain ⟨hd'', hW'⟩ := TempRunS.ownSeq hseq hr.last_eq hW hs hd'
+    intro hnw hseq
+    obtain ⟨hnw₁, hw, hw'⟩ := hnw.split hr.last_eq
+    obtain ⟨hW, hd', hT, hm, hE, hN, hS⟩ := ih hnw₁ (GRunS.Seq.append_iff.mp hseq).1
+    obtain ⟨hd'', hW'⟩ := TempRunS.ownSeq hseq hr.last_eq hW hs hw' hd'
     have hqa := (hS q hqS).2
     have hmem : ∀ q', q' ∈ S.erase q → q' ∈ S ∧ q' ≠ q := fun q' h' =>
       ((List.Nodup.mem_erase_iff hN).mp h').symm
     have hkeep : ∀ q' ∈ S.erase q, s'.g.V.heap q' = s.g.V.heap q' := fun q' h' =>
       hfr q' (hmem q' h').1 (hmem q' h').2
-    refine ⟨hW', hd'', tempEvSkips_count_le hT fun y hy _ _ => hs.nil_count_le hd'.inv hy, ?_, ?_,
+    refine ⟨hW', hd'', tempEvSkips_count_le hT fun y hy _ _ => hs.nil_count_le (.inl hw) hd'.inv hy, ?_, ?_,
       hN.erase q, fun q' h' => ?_⟩
     · rw [hs.nil_mine]; simp only [hc, hp, single_ne (Ne.symm hqa)]; omega
     · rw [edgesFrom_of_eq hkeep]
       rw [edgesFrom_erase hqS ho] at hE
       push_cast at hE ⊢; omega
     · obtain ⟨h1, h2⟩ := hmem q' h'
-      refine ⟨hs.nil_keepHolder hd' (hS q' h1).1 (by rw [hc, single_ne h2]) ?_ (hkeep q' h'),
+      refine ⟨hs.nil_keepHolderNoWin hw hw' hd' (hS q' h1).1 (by rw [hc, single_ne h2]) ?_ (hkeep q' h'),
         (hS q' h1).2⟩
       rw [hp]; exact (hS q' h1).1.refs_zero ho (hS q hqS).1.2
   | @dropStored tr log S n q s s' c p o oa hr hs hqS hc hp ho hq0 _ hfr _ _ hL ih =>
-    intro hseq
-    obtain ⟨hW, hd', hT, hm, hE, hN, hS⟩ := ih (GRunS.Seq.append_iff.mp hseq).1
-    obtain ⟨hd'', hW'⟩ := TempRunS.ownSeq hseq hr.last_eq hW hs hd'
+    intro hnw hseq
+    obtain ⟨hnw₁, hw, hw'⟩ := hnw.split hr.last_eq
+    obtain ⟨hW, hd', hT, hm, hE, hN, hS⟩ := ih hnw₁ (GRunS.Seq.append_iff.mp hseq).1
+    obtain ⟨hd'', hW'⟩ := TempRunS.ownSeq hseq hr.last_eq hW hs hw' hd'
     have hqa := (hS q hqS).2
     have hmem : ∀ q', q' ∈ S.erase q → q' ∈ S ∧ q' ≠ q := fun q' h' =>
       ((List.Nodup.mem_erase_iff hN).mp h').symm
@@ -1113,21 +1440,24 @@ theorem TempRunS.invW {tr : List RunStep} {log : List TempEv} {S : List Nat} {n 
       rw [edgesFrom_erase hqS ho] at hE
       push_cast at hE ⊢; omega
     · obtain ⟨h1, h2⟩ := hmem q' h'
-      exact ⟨hs.nil_keepHolder hd' (hS q' h1).1 (by rw [hc, single_ne h2]) (hp q') (hkeep q' h'),
+      exact ⟨hs.nil_keepHolderNoWin hw hw' hd' (hS q' h1).1 (by rw [hc, single_ne h2]) (hp q') (hkeep q' h'),
         (hS q' h1).2⟩
 
-/-- **`TempRun.inv` over the split steps** (`TempRunS.invW` without the
-writer index). -/
-theorem TempRunS.inv {tr : List RunStep} {log : List TempEv} {S : List Nat} {n : Nat} {k : Bool}
+/-- **`TempRun.inv` over the split steps** (`TempRunS.invWNoWin` without the
+writer index). With no window of the call's open at any cut (`RunStep.NoWin`, which
+every run without the call's get satisfies, `GRunS.Seq.noWin`); the
+statement with the window closed at the end only: `TempRunS.inv`
+(TempRunOnEmbed.lean). -/
+theorem TempRunS.invNoWin {tr : List RunStep} {log : List TempEv} {S : List Nat} {n : Nat} {k : Bool}
     {s : RunState} (h : TempRunS A Ψ Q Q (fun _ => False) tid hf a s₀ S₀ n₀ k₀ tr log S n k s)
-    (hseq : GRunS.Seq A Ψ Q Q (fun _ => False) tid hf [] s₀ tr)
+    (hseq : GRunS.Seq A Ψ Q Q (fun _ => False) tid hf [] s₀ tr) (hnw : RunStep.NoWin s₀ tr)
     (hd : Discipline Q hf s₀) (hS₀ : S₀.Nodup ∧ ∀ q ∈ S₀, Holder s₀ q ∧ q ≠ a) :
     Discipline Q hf s ∧ (∀ y, (tempEvSkips a log).count y ≤ s.g.L.count y) ∧
       s₀.mine a + n ≤ s.mine a + n₀ ∧
       tempExcess (log.map TempEv.kind) + n₀ + edgesFrom s₀.g.V.heap S₀ a =
         n + edgesFrom s.g.V.heap S a ∧
       S.Nodup ∧ ∀ q ∈ S, Holder s q ∧ q ≠ a :=
-  (h.invW hd hS₀ hseq).2
+  (h.invWNoWin hd hS₀ hnw hseq).2
 
 /-- **Labelled runs compose**, their traces and logs concatenated, the
 holders, open temporaries and open retain at the first's end those at the
@@ -1160,17 +1490,20 @@ for an argument `a` the caller protects, a window of states each reached
 by a labelled run from no holder, no open temporary and no open retain,
 sequenced from no writer of the call's, its log a `TempWord`, is in
 `BigTempLive` with the adapter's logs (`TempEv.toLog`, which keeps the
-entries, `tempLogSkips_toLog`, and the kinds, `toLog_fst`). -/
-theorem TempRunS.bigTempLive {win : List (RunState × List TempEv)}
+entries, `tempLogSkips_toLog`, and the kinds, `toLog_fst`). With no window of the call's open at any cut (`RunStep.NoWin`, which
+every run without the call's get satisfies, `GRunS.Seq.noWin`); the
+statement at any window: `TempRunS.bigTempLive` (TempRunOnEmbed.lean). -/
+theorem TempRunS.bigTempLiveNoWin {win : List (RunState × List TempEv)}
     {S : RunState × List (Bool × Int) → List Nat}
     (hrun : ∀ p ∈ win, ∃ tr n k, TempRunS A Ψ Q Q (fun _ => False) tid hf a s₀ [] 0 false tr p.2
-        (S (p.1, p.2.map TempEv.toLog)) n k p.1 ∧ GRunS.Seq A Ψ Q Q (fun _ => False) tid hf [] s₀ tr)
+        (S (p.1, p.2.map TempEv.toLog)) n k p.1 ∧ GRunS.Seq A Ψ Q Q (fun _ => False) tid hf [] s₀ tr ∧
+        RunStep.NoWin s₀ tr)
     (hd : Discipline Q hf s₀) (hQ : Q a) (hw : ∀ p ∈ win, TempWord (p.2.map TempEv.kind)) :
     BigTempLive a (win.map fun p => (p.1, p.2.map TempEv.toLog)) S := by
   intro p' hp'
   obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hp'
-  obtain ⟨tr, n, k, hr, hseq⟩ := hrun p hp
-  obtain ⟨hd', hT, hm, hE, hN, hS⟩ := hr.inv hseq hd ⟨List.nodup_nil, nofun⟩
+  obtain ⟨tr, n, k, hr, hseq, hnw⟩ := hrun p hp
+  obtain ⟨hd', hT, hm, hE, hN, hS⟩ := hr.invNoWin hseq hnw hd ⟨List.nodup_nil, nofun⟩
   have hk := (hw p hp).excess_nonneg
   have hO : ownedEdgesFrom p.1.g.V.heap p.1.g.L (S (p.1, p.2.map TempEv.toLog)) a =
       edgesFrom p.1.g.V.heap (S (p.1, p.2.map TempEv.toLog)) a :=
@@ -1188,10 +1521,12 @@ theorem TempRunS.bigTempLive {win : List (RunState × List TempEv)}
 the events' entries, and the invariant holds with `T` exactly when with its residue
 (`BigTempLive.boundary`), from a closed start (no holder, no open
 temporary, no open retain). The residue's sign at a closed log is
-`TempRunS.boundary_sign`. -/
-theorem TempRunS.boundary {tr : List RunStep} {log : List TempEv} {S : List Nat} {n : Nat} {k : Bool}
+`TempRunS.boundary_sign`. With no window of the call's open at any cut (`RunStep.NoWin`, which
+every run without the call's get satisfies, `GRunS.Seq.noWin`); the
+statement at any window: `TempRunS.boundary` (TempRunOnEmbed.lean). -/
+theorem TempRunS.boundaryNoWin {tr : List RunStep} {log : List TempEv} {S : List Nat} {n : Nat} {k : Bool}
     {s : RunState} (h : TempRunS A Ψ Q Q (fun _ => False) tid hf a s₀ [] 0 false tr log S n k s)
-    (hseq : GRunS.Seq A Ψ Q Q (fun _ => False) tid hf [] s₀ tr)
+    (hseq : GRunS.Seq A Ψ Q Q (fun _ => False) tid hf [] s₀ tr) (hnw : RunStep.NoWin s₀ tr)
     (hd : Discipline Q hf s₀) (hQ : Q a) (hw : TempWord (log.map TempEv.kind)) :
     ∃ L₀, s.g.L.Perm (L₀ ++ tempEvSkips a log) ∧
       let i := (tempEvSkips a log).count (.skippedInc a)
@@ -1202,11 +1537,11 @@ theorem TempRunS.boundary {tr : List RunStep} {log : List TempEv} {S : List Nat}
       (∀ S, Headroom s.g.V.heap s.g.L s.g.D S → Headroom s.g.V.heap (L₀ ++ R) s.g.D S) ∧
       (∀ b, DropLedgerOK s.g.L s.g.V.heap b → DropLedgerOK (L₀ ++ R) s.g.V.heap b) ∧
       ledgerAt R a = (d : Int) - i := by
-  have hq := TempRunS.bigTempLive (win := [(s, log)]) (S := fun _ => S)
+  have hq := TempRunS.bigTempLiveNoWin (win := [(s, log)]) (S := fun _ => S)
     (fun p hp => by
-      rw [List.mem_singleton] at hp; subst hp; exact ⟨tr, n, k, h, hseq⟩) hd hQ
+      rw [List.mem_singleton] at hp; subst hp; exact ⟨tr, n, k, h, hseq, hnw⟩) hd hQ
     (fun p hp => by rw [List.mem_singleton] at hp; subst hp; exact hw)
-  obtain ⟨hd', -⟩ := h.inv hseq hd ⟨List.nodup_nil, nofun⟩
+  obtain ⟨hd', -⟩ := h.invNoWin hseq hnw hd ⟨List.nodup_nil, nofun⟩
   obtain ⟨L₀, hL, hI, hH, hX, hR, -⟩ := hq.boundary (p := (s, log.map TempEv.toLog)) (by simp) (by
     show s.mine a ≤ s.g.held a
     have := hd'.held_ge a; omega)
@@ -1300,20 +1635,22 @@ skip is in the ledger (`TempRunS.inv`), so the count is at most
 `LEAN_RC_STICKY_DROP` (`GState.LedgerWF.bound`): every later drop finds
 it in the never-freed band and records its skip. That the passes' guard
 holds of the runtime is the headroom premise
-(`IncAdjust.guard_of_headroom`). -/
-theorem TempRunS.history {tr : List RunStep} {log : List TempEv} {S : List Nat} {n : Nat} {k : Bool}
+(`IncAdjust.guard_of_headroom`). With no window of the call's open at any cut (`RunStep.NoWin`, which
+every run without the call's get satisfies, `GRunS.Seq.noWin`); the
+statement at any window: `TempRunS.history` (TempRunOnEmbed.lean). -/
+theorem TempRunS.historyNoWin {tr : List RunStep} {log : List TempEv} {S : List Nat} {n : Nat} {k : Bool}
     {s : RunState} (h : TempRunS A Ψ Q Q (fun _ => False) tid hf a s₀ S₀ n₀ k₀ tr log S n k s)
     (hd : Discipline Q hf s₀) (hS₀ : S₀.Nodup ∧ ∀ q ∈ S₀, Holder s₀ q ∧ q ≠ a) (hQ : Q a) :
-    GRunS.Seq A Ψ Q Q (fun _ => False) tid hf [] s₀ tr →
+    RunStep.NoWin s₀ tr → GRunS.Seq A Ψ Q Q (fun _ => False) tid hf [] s₀ tr →
     DropsSkip a log ∧ (InFlight.skippedInc a ∈ tempEvSkips a log → s.g.MtBand a) := by
   -- a drop after a skip at a multi-threaded count records its skip
   have drop : ∀ {tr : List RunStep} {log : List TempEv} {S : List Nat} {n : Nat} {k : Bool}
       {s : RunState} {o : Obj}, TempRunS A Ψ Q Q (fun _ => False) tid hf a s₀ S₀ n₀ k₀ tr log S n k s →
-      GRunS.Seq A Ψ Q Q (fun _ => False) tid hf [] s₀ tr →
+      GRunS.Seq A Ψ Q Q (fun _ => False) tid hf [] s₀ tr → RunStep.NoWin s₀ tr →
       (InFlight.skippedInc a ∈ tempEvSkips a log → s.g.MtBand a) → s.g.V.heap a = some o →
       InFlight.skippedInc a ∈ tempEvSkips a log → NeverFreedBand o.1.rc := by
-    intro tr log S n k s o hr hseq hB ho hs
-    obtain ⟨hd', hT, -⟩ := hr.inv hseq hd hS₀
+    intro tr log S n k s o hr hseq hnw hB ho hs
+    obtain ⟨hd', hT, -⟩ := hr.invNoWin hseq hnw hd hS₀
     obtain ⟨o', ho', h1, h2⟩ := hB hs
     rw [ho] at ho'; cases ho'
     have hL : InFlight.skippedInc a ∈ s.g.L :=
@@ -1324,18 +1661,19 @@ theorem TempRunS.history {tr : List RunStep} {log : List TempEv} {S : List Nat} 
       (InFlight.skippedInc a ∈ tempEvSkips a log → s.g.MtBand a) →
       InFlight.skippedInc a ∈ tempEvSkips a log → s'.g.MtBand a := fun hk hB hs => hk (hB hs)
   induction h with
-  | done => intro _; exact ⟨DropsSkip.nil a, fun h => by cases h⟩
+  | done => intro _ _; exact ⟨DropsSkip.nil a, fun h => by cases h⟩
   | @incImm tr log S n s s' c p o hr hs hx hc hp ho ih =>
-    intro hseq
+    intro hnw hseq
     obtain ⟨hH, -⟩ := hx.incOne hc hp ho
     have hseq₁ := (GRunS.Seq.append_iff.mp hseq).1
-    obtain ⟨hD, hB⟩ := ih hseq₁
-    have hd' := (hr.inv hseq₁ hd hS₀).1
+    obtain ⟨hnw₁, hw, hw'⟩ := hnw.split hr.last_eq
+    obtain ⟨hD, hB⟩ := ih hnw₁ hseq₁
+    have hd' := (hr.invNoWin hseq₁ hnw₁ hd hS₀).1
     refine ⟨hD.append (.single a _) fun _ _ hm =>
       absurd (List.mem_singleton.mp hm) (TempEv.ofInc_ne_dec _ _), fun hm => ?_⟩
     rw [tempEvSkips_append, List.mem_append] at hm
     rcases hm with hm | hm
-    · exact hs.nil_mtBand hd' hQ (hB hm)
+    · exact hs.nil_mtBandNoWin hw hw' hd' hQ (hB hm)
     · -- the increment skipped: the count frozen, kept by the increment
       have hsk : incSkipped o.1.rc 1 = 1 :=
         incSkipped_of_mem_ofInc (by simpa [tempEvSkips] using hm)
@@ -1351,69 +1689,78 @@ theorem TempRunS.history {tr : List RunStep} {log : List TempEv} {S : List Nat} 
           rw [hm₁]; exact h1
         · exact hm₁
       · exfalso
-        have e := hs.nil_stQ a o hQ ho (by omega)
+        have e := hs.nil_stQ (.inl hw) a o hQ ho (by omega)
         rw [hH] at e
         simp only [LeanHeap.setRc, ↓reduceIte, ho, Option.map_some, Option.some.injEq] at e
         exact incRefN_one_ne_of_pos (by omega) (congrArg (fun o' : Obj => o'.1.rc) e)
   | @incCheck tr log S n s s' c p hr hs _ _ ih =>
-    intro hseq
+    intro hnw hseq
     have hseq₁ := (GRunS.Seq.append_iff.mp hseq).1
-    obtain ⟨hD, hB⟩ := ih hseq₁
-    exact ⟨hD, keep (hs.nil_mtBand (hr.inv hseq₁ hd hS₀).1 hQ) hB⟩
+    obtain ⟨hnw₁, hw, hw'⟩ := hnw.split hr.last_eq
+    obtain ⟨hD, hB⟩ := ih hnw₁ hseq₁
+    exact ⟨hD, keep (hs.nil_mtBandNoWin hw hw' (hr.invNoWin hseq₁ hnw₁ hd hS₀).1 hQ) hB⟩
   | @incLand tr log S n s s' c p hr hs _ _ _ ih =>
-    intro hseq
+    intro hnw hseq
     have hseq₁ := (GRunS.Seq.append_iff.mp hseq).1
-    obtain ⟨hD, hB⟩ := ih hseq₁
+    obtain ⟨hnw₁, hw, hw'⟩ := hnw.split hr.last_eq
+    obtain ⟨hD, hB⟩ := ih hnw₁ hseq₁
     refine ⟨hD.append (.single a _) fun _ _ hm => (by cases List.mem_singleton.mp hm), fun hm => ?_⟩
     rw [tempEvSkips_append, tempEvSkips_singleton] at hm
     have hm' : InFlight.skippedInc a ∈ tempEvSkips a log := by simpa [tempEvEntry] using hm
-    exact hs.nil_mtBand (hr.inv hseq₁ hd hS₀).1 hQ (hB hm')
+    exact hs.nil_mtBandNoWin hw hw' (hr.invNoWin hseq₁ hnw₁ hd hS₀).1 hQ (hB hm')
   | @incStale tr log S n s s' c p hr hs hl _ _ ih =>
-    intro hseq
+    intro hnw hseq
     have hseq₁ := (GRunS.Seq.append_iff.mp hseq).1
-    obtain ⟨hD, -⟩ := ih hseq₁
+    obtain ⟨hnw₁, -, -⟩ := hnw.split hr.last_eq
+    obtain ⟨hD, -⟩ := ih hnw₁ hseq₁
     refine ⟨hD.append (.single a _) fun _ _ hm => (by cases List.mem_singleton.mp hm), fun _ => ?_⟩
     obtain ⟨o, ho, h1, h2⟩ := hl.band
     exact ⟨o, by rw [hl.heap_eq]; exact ho, h2, h1⟩
   | @dec tr log S n s s' c p o hr hs _ _ ho _ _ ih =>
-    intro hseq
+    intro hnw hseq
     have hseq₁ := (GRunS.Seq.append_iff.mp hseq).1
-    obtain ⟨hD, hB⟩ := ih hseq₁
+    obtain ⟨hnw₁, hw, hw'⟩ := hnw.split hr.last_eq
+    obtain ⟨hD, hB⟩ := ih hnw₁ hseq₁
     refine ⟨hD.append (.of_noInc (by rw [tempEvSkips_singleton]; exact skippedInc_not_mem_dec a _))
       fun hm rc hrc => ?_, fun hm => ?_⟩
     · cases List.mem_singleton.mp hrc
-      rw [tempEntry_band a (drop hr hseq₁ hB ho hm)]; exact List.mem_singleton_self _
+      rw [tempEntry_band a (drop hr hseq₁ hnw₁ hB ho hm)]; exact List.mem_singleton_self _
     · rw [tempEvSkips_append, tempEvSkips_singleton, List.mem_append] at hm
       rcases hm with hm | hm
-      · exact hs.nil_mtBand (hr.inv hseq₁ hd hS₀).1 hQ (hB hm)
+      · exact hs.nil_mtBandNoWin hw hw' (hr.invNoWin hseq₁ hnw₁ hd hS₀).1 hQ (hB hm)
       · exact absurd hm (skippedInc_not_mem_dec a _)
   | @own tr log S n s s' c p hr hs _ _ ih =>
-    intro hseq
+    intro hnw hseq
     have hseq₁ := (GRunS.Seq.append_iff.mp hseq).1
-    obtain ⟨hD, hB⟩ := ih hseq₁
-    exact ⟨hD, keep (hs.nil_mtBand (hr.inv hseq₁ hd hS₀).1 hQ) hB⟩
+    obtain ⟨hnw₁, hw, hw'⟩ := hnw.split hr.last_eq
+    obtain ⟨hD, hB⟩ := ih hnw₁ hseq₁
+    exact ⟨hD, keep (hs.nil_mtBandNoWin hw hw' (hr.invNoWin hseq₁ hnw₁ hd hS₀).1 hQ) hB⟩
   | @env tr log S n k s s' c p hr hs ih =>
-    intro hseq
+    intro hnw hseq
     have hseq₁ := (GRunS.Seq.append_iff.mp hseq).1
-    obtain ⟨hD, hB⟩ := ih hseq₁
+    obtain ⟨hnw₁, -, -⟩ := hnw.split hr.last_eq
+    obtain ⟨hD, hB⟩ := ih hnw₁ hseq₁
     obtain ⟨cw, hs⟩ := hs
-    exact ⟨hD, keep (hs.nil_mtBand (hr.inv hseq₁ hd hS₀).1 hQ) hB⟩
+    exact ⟨hD, keep (hs.nil_mtBand (hr.invNoWin hseq₁ hnw₁ hd hS₀).1 hQ) hB⟩
   | @store tr log S n k q s s' c p o' hr hs _ _ _ _ _ _ _ ih =>
-    intro hseq
+    intro hnw hseq
     have hseq₁ := (GRunS.Seq.append_iff.mp hseq).1
-    obtain ⟨hD, hB⟩ := ih hseq₁
-    exact ⟨hD, keep (hs.nil_mtBand (hr.inv hseq₁ hd hS₀).1 hQ) hB⟩
+    obtain ⟨hnw₁, hw, hw'⟩ := hnw.split hr.last_eq
+    obtain ⟨hD, hB⟩ := ih hnw₁ hseq₁
+    exact ⟨hD, keep (hs.nil_mtBandNoWin hw hw' (hr.invNoWin hseq₁ hnw₁ hd hS₀).1 hQ) hB⟩
   | @retire tr log S n q s s' c p o hr hs _ _ _ _ _ _ ih =>
-    intro hseq
+    intro hnw hseq
     have hseq₁ := (GRunS.Seq.append_iff.mp hseq).1
-    obtain ⟨hD, hB⟩ := ih hseq₁
-    exact ⟨hD, keep (hs.nil_mtBand (hr.inv hseq₁ hd hS₀).1 hQ) hB⟩
+    obtain ⟨hnw₁, hw, hw'⟩ := hnw.split hr.last_eq
+    obtain ⟨hD, hB⟩ := ih hnw₁ hseq₁
+    exact ⟨hD, keep (hs.nil_mtBandNoWin hw hw' (hr.invNoWin hseq₁ hnw₁ hd hS₀).1 hQ) hB⟩
   | @dropStored tr log S n q s s' c p o oa hr hs _ _ _ _ _ _ _ hoa _ _ ih =>
-    intro hseq
+    intro hnw hseq
     have hseq₁ := (GRunS.Seq.append_iff.mp hseq).1
-    obtain ⟨hD, hB⟩ := ih hseq₁
+    obtain ⟨hnw₁, hw, hw'⟩ := hnw.split hr.last_eq
+    obtain ⟨hD, hB⟩ := ih hnw₁ hseq₁
     refine ⟨hD.append (.of_noInc (skippedInc_not_mem_decEv a _ _)) fun hm rc hrc => ?_, fun hm => ?_⟩
-    · have hb := drop hr hseq₁ hB hoa hm
+    · have hb := drop hr hseq₁ hnw₁ hB hoa hm
       obtain ⟨e, he, he'⟩ := List.mem_map.mp hrc
       obtain ⟨j, -, rfl⟩ := List.mem_map.mp he
       cases he'
@@ -1421,7 +1768,7 @@ theorem TempRunS.history {tr : List RunStep} {log : List TempEv} {S : List Nat} 
       rw [tempEntry_band a hb]; exact List.mem_singleton_self _
     · rw [tempEvSkips_append, List.mem_append] at hm
       rcases hm with hm | hm
-      · exact hs.nil_mtBand (hr.inv hseq₁ hd hS₀).1 hQ (hB hm)
+      · exact hs.nil_mtBandNoWin hw hw' (hr.invNoWin hseq₁ hnw₁ hd hS₀).1 hQ (hB hm)
       · exact absurd hm (skippedInc_not_mem_decEv a _ _)
 
 /-- **At the boundary of a labelled run over the split steps the residue
@@ -1436,11 +1783,13 @@ increments are at most the skipped drops, so the residue is `d - i`
 supplies it (`TempRunS.history`). It holds of the model, whose landings
 stay above `LEAN_RC_STUCK_ST` by the passes' guard (`IncAdjust.pass`);
 that the guard holds of the runtime is the headroom premise
-(`IncAdjust.guard_of_headroom`, HEADROOM-INV). -/
-theorem TempRunS.boundary_sign {tr : List RunStep} {log : List TempEv} {S : List Nat} {n : Nat}
+(`IncAdjust.guard_of_headroom`, HEADROOM-INV). With no window of the call's open at any cut (`RunStep.NoWin`, which
+every run without the call's get satisfies, `GRunS.Seq.noWin`); the
+statement at any window: `TempRunS.boundary_sign` (TempRunOnEmbed.lean). -/
+theorem TempRunS.boundary_signNoWin {tr : List RunStep} {log : List TempEv} {S : List Nat} {n : Nat}
     {k : Bool} {s : RunState}
     (h : TempRunS A Ψ Q Q (fun _ => False) tid hf a s₀ [] 0 false tr log S n k s)
-    (hseq : GRunS.Seq A Ψ Q Q (fun _ => False) tid hf [] s₀ tr)
+    (hseq : GRunS.Seq A Ψ Q Q (fun _ => False) tid hf [] s₀ tr) (hnw : RunStep.NoWin s₀ tr)
     (hd : Discipline Q hf s₀) (hQ : Q a) (hw : TempWord (log.map TempEv.kind))
     (h0 : tempExcess (log.map TempEv.kind) = 0) :
     SkipsOrdered a (log.map TempEv.toLog) ∧
@@ -1450,11 +1799,11 @@ theorem TempRunS.boundary_sign {tr : List RunStep} {log : List TempEv} {S : List
       let d := (tempEvSkips a log).count (.skippedDrop a)
       (s.g.Inv ↔ GlobalInv s.g.V s.g.held (L₀ ++ List.replicate (d - i) (.skippedDrop a)) s.g.D) ∧
       ledgerAt (List.replicate (d - i) (InFlight.skippedDrop a)) a = (d : Int) - i := by
-  have hSO := SkipsOrdered.of_dropsSkip (h.history hd ⟨List.nodup_nil, nofun⟩ hQ hseq).1
+  have hSO := SkipsOrdered.of_dropsSkip (h.historyNoWin hd ⟨List.nodup_nil, nofun⟩ hQ hnw hseq).1
   have hle := tempLogSkips_sign a (by rw [toLog_fst]; exact hw) (by rw [toLog_fst]; exact h0) hSO
   rw [tempLogSkips_toLog] at hle
   refine ⟨hSO, hle, ?_⟩
-  obtain ⟨L₀, hL, hInv, -, -, hR⟩ := h.boundary hseq hd hQ hw
+  obtain ⟨L₀, hL, hInv, -, -, hR⟩ := h.boundaryNoWin hseq hnw hd hQ hw
   refine ⟨L₀, hL, ?_⟩
   simp only at hInv hR ⊢
   rw [Nat.min_eq_left hle, Nat.sub_self, List.replicate_zero, List.nil_append] at hInv hR

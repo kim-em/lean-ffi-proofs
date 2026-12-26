@@ -103,7 +103,7 @@ def csrd : ByteReader := readerOf csl
 def csheld : Nat → Nat := heldOf [(0x40, 1)]
 
 def cs : RunState := ⟨⟨csV, csrd, csheld, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False,
-  fun _ => False⟩
+  fun _ => False, none⟩
 
 /-- An absent address protected: the discipline fails. -/
 def Q₀ : Nat → Prop := fun q => q = 0x1000
@@ -189,7 +189,7 @@ def frd : ByteReader := readerOf fl
 def fheld : Nat → Nat := heldOf [(0x400, 1)]
 
 def fs : RunState := ⟨⟨fV, frd, fheld, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False,
-  fun _ => False⟩
+  fun _ => False, none⟩
 
 /-- Nothing protected. -/
 def fQ : Nat → Prop := fun _ => False
@@ -259,7 +259,7 @@ def one : Obj := (⟨1, 8, 0, 0⟩, .ctor [] [])
 def gV₁ : AllocView := ⟨.ofList [(0x40, csT), (1, one)], [], []⟩
 
 def gs₁ : RunState := ⟨⟨gV₁, readerOf [], fun _ => 0, [], [], [], [], [], [], []⟩, fun _ => 0,
-  fun _ => False, fun _ => False⟩
+  fun _ => False, fun _ => False, none⟩
 
 /-- Address 1 protected. -/
 def Q₁ : Nat → Prop := fun q => q = 1
@@ -285,7 +285,7 @@ def selfT : Obj := (tHdr, .sealed .thunk 24 [0x40, 0])
 def sV : AllocView := ⟨.ofList [(0x40, selfT)], [], []⟩
 
 def ss : RunState := ⟨⟨sV, readerOf [], fun _ => 0, [], [], [], [], [], [], []⟩, fun _ => 0,
-  fun _ => False, fun _ => False⟩
+  fun _ => False, fun _ => False, none⟩
 
 /-- The thunk protected. -/
 def Qs : Nat → Prop := fun q => q = 0x40
@@ -324,7 +324,7 @@ def prd : ByteReader := readerOf pl
 def pheld : Nat → Nat := heldOf [(0x40, 1)]
 
 def ps : RunState := ⟨⟨pV, prd, pheld, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False,
-  fun _ => False⟩
+  fun _ => False, none⟩
 
 theorem ps_heap : ps.g.V.heap 0x40 = some gT := rfl
 
@@ -396,7 +396,7 @@ def ard : ByteReader := readerOf al
 def aheld : Nat → Nat := heldOf [(0x40, 1), (0x80, (-(Layout.rcSticky + 1)).toNat - 1)]
 
 def as : RunState := ⟨⟨aV, ard, aheld, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False,
-  fun _ => False⟩
+  fun _ => False, none⟩
 
 /-- The state is of the invariant, its count accounted. -/
 theorem as_inv : as.g.Inv :=
@@ -442,6 +442,7 @@ theorem no_reach {H : LeanHeap} {L : List InFlight} {P roots : Nat → Prop} (hr
 def bQ : Nat → Prop := fun q => q = 0x40 ∨ q = 0x100
 
 theorem bdisc : Discipline bQ hcaller hs where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv hV hheld [] [] from
     ⟨globalCount_of_check (l := hl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
@@ -789,7 +790,7 @@ def zrd : ByteReader := readerOf zl
 def zheld : Nat → Nat := heldOf [(1, 1)]
 
 def zs : RunState := ⟨⟨zV, zrd, zheld, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False,
-  fun _ => False⟩
+  fun _ => False, none⟩
 
 theorem zs_cached {hdr : ObjHdr} {size v c : Nat}
     (h : zs.g.V.heap 0x40 = some (hdr, .sealed .thunk size [v, c])) : v = box 0 := by
@@ -842,7 +843,7 @@ def qrd : ByteReader := readerOf ql
 def qheld : Nat → Nat := heldOf [(0x200, 1)]
 
 def qs : RunState := ⟨⟨qV, qrd, qheld, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False,
-  fun _ => False⟩
+  fun _ => False, none⟩
 
 theorem qs_cached {hdr : ObjHdr} {size v c : Nat}
     (h : qs.g.V.heap 0x40 = some (hdr, .sealed .thunk size [v, c])) : v = 0x200 := by
@@ -913,7 +914,7 @@ ask it. -/
 def hl₁ : List (Nat × Obj) := [(0x100, hK)]
 
 def ys : RunState := ⟨⟨⟨.ofList hl₁, [], []⟩, readerOf hl₁, heldOf [(0x100, 1)], [], [], [], [], [], [], []⟩,
-  fun _ => 0, fun _ => False, fun _ => False⟩
+  fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 example : (∀ M, MarkSet isUnshared ys.g.V.heap 0x100 M → ∀ x ∈ M, ¬ fQ x) ∧
     ¬ ResultPrivate fQ (fun _ => 0) 0x100 ys := by

@@ -68,7 +68,7 @@ theorem reach_false {H : LeanHeap} {L : List InFlight} {P roots : Nat → Prop}
 /-- `a` at count `-1`: the paused thread's reference, its result pending. -/
 def b₀ : RunState :=
   ⟨⟨V (-1), setRcBytes rd (-1), heldOf [(0x40, 2)], [.incPending 0x40], [], [], [], [], [], [op]⟩,
-    fun _ => 0, fun _ => False, fun _ => False⟩
+    fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 example : b₀.g.Inv :=
   ⟨globalCount_of_check (l := [(0x40, bx (-1))]) (hl := [(0x40, 2)]) (L := [.incPending 0x40])
@@ -109,12 +109,12 @@ theorem borrow_not_other {c p : Nat → Nat} {s' : RunState}
 /-- A second thread holds a reference of its own: count `-2`. -/
 def o₀ : RunState :=
   ⟨⟨V (-2), setRcBytes rd (-2), heldOf [(0x40, 3)], [.incPending 0x40], [], [], [], [], [], [op]⟩,
-    fun _ => 0, fun _ => False, fun _ => False⟩
+    fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 /-- After its `lean_inc(a)`: count `-3`. -/
 def o₁ : RunState :=
   ⟨⟨V (-3), setRcBytes (setRcBytes rd (-2)) (-3), heldOf [(0x40, 4)], [.incPending 0x40], [], [],
-    [], [], [], [op]⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+    [], [], [], [op]⟩, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 def pInc : Nat → Nat := fun q => if q = 0x40 then 1 else 0
 
@@ -162,7 +162,7 @@ theorem own_inc : OtherStep A [] Q hf (fun _ => 0) pInc o₀ o₁ := by
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ hw _ => by simp [o₀, op, GState.writers, PendingOp.writer?] at hw, rfl, .inl rfl,
-    fun op' hop y hy => ?_⟩
+    fun op' hop y hy => ?_, fun _ _ => rfl⟩
   · funext q
     show heldOf [(0x40, 4)] q = heldOf [(0x40, 3)] q + pInc q - 0
     by_cases e : q = 0x40
@@ -198,7 +198,7 @@ def th : Obj := (⟨-1, 24, 0, OpaqueKind.thunk.tag⟩, .sealed .thunk 24 [0x40,
 def e₀ : RunState :=
   ⟨⟨⟨.ofList [(0x40, bx (-2)), (0x80, th)], [], [(0x40, 16), (0x80, 24)]⟩, fun _ => none,
     heldOf [(0x40, 2), (0x80, 1)], [.incPending 0x40], [], [], [], [], [], [op]⟩,
-    fun _ => 0, fun _ => False, fun _ => False⟩
+    fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 example : e₀.g.Inv :=
   ⟨globalCount_of_check (l := [(0x40, bx (-2)), (0x80, th)]) (hl := [(0x40, 2), (0x80, 1)])
@@ -230,7 +230,7 @@ def mk : Marking := ⟨0x100, [0x100], [0x100], markWorklistInline, [], [], fals
 def x₀ : RunState :=
   ⟨⟨⟨.ofList [(0x40, bx (-1)), (0x100, P)], [], [(0x40, 16), (0x100, 16)]⟩, fun _ => none,
     heldOf [(0x40, 1), (0x100, 1)], [.incPending 0x40], [], [], [], [], [mk],
-    [.acquire 0x40 1 (.slot [0x100])]⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+    [.acquire 0x40 1 (.slot [0x100])]⟩, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 /-- The state is in the global invariant: what excludes it is `pendPublic` alone. -/
 example : x₀.g.Inv :=
@@ -240,7 +240,7 @@ example : x₀.g.Inv :=
 /-- `P` is not `OtherAccessible`: its one reference is the lender's,
 parked; so `Discipline.reservedPrivate` admits the reservation. -/
 theorem exposed : ¬ OtherAccessible hf x₀ 0x100 ∧ x₀.g.PendReach 0x100 ∧ x₀.g.Reserved 0x100 := by
-  refine ⟨fun h => ?_, .root (.inr (.inr ⟨_, List.mem_singleton_self _, List.mem_singleton_self _⟩)),
+  refine ⟨fun h => ?_, .root (.inr (.inr ⟨_, List.mem_singleton_self _, rfl, List.mem_singleton_self _⟩)),
     ⟨mk, List.mem_singleton_self _, List.mem_singleton_self _⟩⟩
   -- every root is spent: `a`'s references are the slot's and its pending result, `P`'s the
   -- lender's

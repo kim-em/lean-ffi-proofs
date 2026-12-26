@@ -229,7 +229,7 @@ def m₁₃ (rd : ByteReader) : GState :=
   ⟨Vf, rd₅ rd, heldOf hC, L₅, [], [], [], [], [], []⟩
 
 /-- The call's run states. -/
-def σ (g : GState) : RunState := ⟨g, fun _ => 0, fun _ => False, fun _ => False⟩
+def σ (g : GState) : RunState := ⟨g, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 /-! ### The shadow views' well-formedness -/
 
@@ -291,7 +291,7 @@ theorem startM : DelStepAt A (.start tid 0x400) (single 0x400) (m₀ rd) (m₁ r
 release open at `-1`, no marking of the call's. -/
 theorem ownStartM : OwnDelStart A tid 0x400 (single 0x400) (fun _ => 0) (σ (m₀ rd)) (σ (m₁ rd)) :=
   .start (o := R (-1)) List.mem_cons_self rfl rfl (fun _ h => by cases h) (startM hV) rfl rfl rfl
-    (by mdec) rfl rfl rfl
+    (by mdec) rfl rfl rfl rfl rfl
 
 /-- **A skip at a persistent child.** -/
 theorem skipP : DelStepAt A (.skip 0 tid 0x400 0 0x40 0) (fun _ => 0) (m₁ rd) (m₂ rd) :=
@@ -457,7 +457,7 @@ theorem loopM {act : DelAct} {g g' : GState} (hi : act.idx = 0) (ht : act.tid = 
     (hl : act.isLoop = true) (h : DelStepAt A act (fun _ => 0) g g') (hp : g'.pend = g.pend)
     (hraw : g'.raw = g.raw) (hres : g'.resv = g.resv) (hm : g'.marks = g.marks.map (Marking.unmark g'.D)) :
     OwnDelLoop A tid 0 act (σ g) (σ g') :=
-  .step hi ht hl h ⟨hp, hraw, hres, hm, rfl, rfl, rfl⟩
+  .step hi ht hl h ⟨hp, hraw, hres, hm, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- **The call's deletion of the shared root, interleaved** (each state
 reached from the open release `m₀`): its start (`OwnDelStart`); a skip at
@@ -488,7 +488,7 @@ theorem runMT {rd : ByteReader} (hV : Va.WF A rd) :
     loopM rfl rfl rfl (checkL hV) rfl rfl rfl rfl, dropL hV,
     loopM rfl rfl rfl (finalL hV) rfl rfl rfl rfl, loopM rfl rfl rfl (freeR hV) rfl rfl rfl rfl,
     loopM rfl rfl rfl (popL hV) rfl rfl rfl rfl, loopM rfl rfl rfl (freeL hV) rfl rfl rfl rfl,
-    .finish finishL ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
+    .finish finishL ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
 
 /-- Non-vacuous: such a reader exists. -/
 example : ∃ rd, Va.WF A rd := wfM
@@ -684,5 +684,59 @@ theorem relabelConv {rd rd' : ByteReader} (hS : (VS 2).WF A rd) (hM : Va.WF A rd
   simp only [show 1 < (RelySteps.box 2).1.rc by decide, show ¬ 1 < (box SD).1.rc by decide, ↓reduceIte]
     at h1 h2
   exact ⟨h1, h2⟩
+
+/-! ### The call's get window token in the deletion's frame (GETWIN-2)
+
+The deletion's own steps run `lean_dec_ref_cold`'s free loop and
+`lean_del_core`, not `lean_st_ref_get`, so they keep the call's window
+token: `DelOwnFrame`, `OwnDelStart.start` and `DelSameResult` each require it
+kept, and `DelOwnFrame` and `OwnDelStart.start` also require it closed
+(`noWin`, GETWIN-2). The steps above keep it closed (`ownStartM`, `loopM`,
+`runMT`); a step that moves it, or runs with it open, is none of them. -/
+
+/-- A state with the call's window open on `0x400`. -/
+def σw (g : GState) : RunState := { σ g with callWin := some 0x400 }
+
+/-- **Two results alike, the call's window open on both**: the frame admits
+an open window it keeps. -/
+theorem sameResult_open (g : GState) : DelSameResult (σw g) (σw g) :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, List.Perm.refl _⟩
+
+/-- **Results differing only in the call's window are not alike.** -/
+theorem not_sameResult_win (g : GState) : ¬ DelSameResult (σ g) (σw g) := fun h => by
+  have := h.callWin
+  simp [σ, σw] at this
+
+/-- **A step opening the call's window is no deletion frame.** -/
+theorem not_ownFrame_win (g : GState) : ¬ DelOwnFrame (σ g) (σw g) := fun h => by
+  have := h.callWin
+  simp [σ, σw] at this
+
+section
+variable {rd : ByteReader}
+
+/-- **The deletion's start opening the call's window is no `OwnDelStart`**
+(`ownStartM`'s states, the window opened at its end). -/
+theorem not_ownStart_win :
+    ¬ OwnDelStart A tid 0x400 (single 0x400) (fun _ => 0) (σ (m₀ rd)) (σw (m₁ rd)) := fun h => by
+  have := h.callWin_none.2
+  simp [σ, σw] at this
+
+/-- **A deletion start inside the call's open window is no `OwnDelStart`**,
+the window kept (`OwnDelStart`'s `noWin`: in `lean_st_ref_get`'s window the
+call's thread runs only the saved word's increment, io.cpp:1539-1542 at the
+pin 4b0b4e96). -/
+theorem not_ownStart_open :
+    ¬ OwnDelStart A tid 0x400 (single 0x400) (fun _ => 0) (σw (m₀ rd)) (σw (m₁ rd)) := fun h => by
+  have := h.callWin_none.1
+  simp [σ, σw] at this
+
+end
+
+/-- **A deletion step inside the call's open window is no `DelOwnFrame`**,
+the window kept (`DelOwnFrame`'s `noWin`, as `OwnDelStart`'s). -/
+theorem not_ownFrame_open (g : GState) : ¬ DelOwnFrame (σw g) (σw g) := fun h => by
+  have := h.noWin
+  simp [σ, σw] at this
 
 end LeanObjectModelTests.OwnDelRun

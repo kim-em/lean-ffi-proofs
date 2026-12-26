@@ -15,7 +15,9 @@ file gives the in-model producer: an execution's events, attributed and
 placed in the history's blocks (`SelectedRun`), satisfying local
 validity conditions (`EventsOK`), project to both matches
 (`SelectedRun.ticketMatch` from `CountReplay`, `SelectedRun.project` from
-`Replay`, through `TicketWitnessMatch.toCallWitnessMatch`).
+`Replay`, through `TicketWitnessMatch.toCallWitnessMatch`), and to their
+extensions with the call's get (`SelectedRun.ticketMatchGet`,
+`SelectedRun.callMatchGet`, GETWIN-2), whose bases are those matches.
 
 A selected run is a count history, a witness (each lifetime's
 modifications in modification order, the passed checked adds) and what
@@ -447,6 +449,31 @@ def SelectedRun.ticketMatch (C : Context) (r : SelectedRun) (hc : CountReplay r.
     obtain ⟨e1, e2⟩ := landing_succ ok.current hu' hv' (ok.sameLife l t.target u v hu' hv') hi hsite hone
     exact ⟨c, p, hc', htg, by rw [hland, e1], e2, fun hl => hact.trans ((ok.ownActor l b hb).1.mp (by rw [hl]; rfl))⟩
 
+/-- **The all-ticket match with the call's get** (`CountReplay`,
+GETWIN-2): `ticketMatch`, and the record of the call's get's test and
+landing the call's actor's, from `opening`'s and `landing`'s record of
+the block's actor and `ownActor` (a call block's actor the call's
+incarnation). -/
+def SelectedRun.ticketMatchGet (C : Context) (r : SelectedRun) (hc : CountReplay r.history)
+    (ok : EventsOK C r) : TicketWitnessMatchGet C r.history r.witness where
+  toTicketWitnessMatch := r.ticketMatch C hc ok
+  getOpening j b t c hb hl hm hd := by
+    obtain ⟨c', hc', -, hact, -⟩ := ok.opening j b t hb hm
+    have e : c = c' := Option.some.inj (hd.symm.trans hc')
+    rw [e]; exact hact.trans ((ok.ownActor j b hb).1.mp (by rw [hl]; rfl))
+  getLanding l b t c hb hl hm hd := by
+    obtain ⟨c', -, -, hc', -, hact, -⟩ := ok.landing l b t hb hm
+    have e : c = c' := Option.some.inj (hd.symm.trans hc')
+    rw [e]; exact hact.trans ((ok.ownActor l b hb).1.mp (by rw [hl]; rfl))
+
+/-- **The call's match with its get** (`Replay`, GETWIN-2): the
+projection of `ticketMatchGet`, its base the projection's
+(`callMatchGet_base`). -/
+def SelectedRun.callMatchGet (C : Context) (r : SelectedRun) {W : List Nat} {s : RunState}
+    {tr : List RunStep} (hr : Replay C r.history W s tr) (ok : EventsOK C r) :
+    CallWitnessMatchGet C r.history r.witness :=
+  (r.ticketMatchGet C hr.1 ok).toCallWitnessMatchGet hr
+
 /-- **A selected run's projections** (not trusted): its replay, the
 witness laws, and the two matches of its history to its witness. -/
 structure Projection (C : Context) (r : SelectedRun) (W : List Nat) (s : RunState)
@@ -481,6 +508,13 @@ theorem SelectedRun.project_tickets {W : List Nat} {s : RunState} {tr : List Run
 theorem SelectedRun.project_call_record {W : List Nat} {s : RunState} {tr : List RunStep}
     (hr : Replay C r.history W s tr) :
     (r.project C hr ok).call.record = (r.ticketMatch C hr.1 ok).recordOf := rfl
+
+theorem SelectedRun.ticketMatchGet_base :
+    (r.ticketMatchGet C hc ok).toTicketWitnessMatch = r.ticketMatch C hc ok := rfl
+
+theorem SelectedRun.callMatchGet_base {W : List Nat} {s : RunState} {tr : List RunStep}
+    (hr : Replay C r.history W s tr) :
+    (r.callMatchGet C hr ok).toCallWitnessMatch = (r.project C hr ok).call := rfl
 
 end
 

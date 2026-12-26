@@ -231,7 +231,7 @@ theorem GState.BackStep.refl (g : GState) : g.BackStep g :=
 its relation: a primitive (`EnvPrimX.envPrim`), an allocator step, the
 legacy arms (`OwnStepM.backStep`), a check, a writer's step or a
 writer's settling (`PendStep`), a checked landing, a writer's landing, a
-stale skip. -/
+stale skip, a get window's step (`PendStepX`). -/
 theorem OwnStepS.backStep {Qm : Nat → Prop} {tid : Nat} {cw : Nat → Prop} [DecidablePred cw]
     {s s' : RunState} (h : OwnStepS A Ψ Q Qm tid cw hf c p s s') : s.g.BackStep s'.g := by
   cases h with
@@ -256,6 +256,9 @@ theorem OwnStepS.backStep {Qm : Nat → Prop} {tid : Nat} {cw : Nat → Prop} [D
   | writer step => exact step.toPendStep.backStep
   | writerSettle step => exact step.resolve.backStep
   | writerLand step => exact step.backStep
+  | get g =>
+    obtain ⟨_, _, hs⟩ := g.step
+    exact hs.toPendStep.backStep
 
 /-- **The call's release step keeps a backed heap backed**: its check
 keeps the view, its nonfinal landing is a count write on an object at a
@@ -404,10 +407,10 @@ theorem DelStep.disc {W : List Nat} {c : Nat → Nat} {X : Nat → Prop} {s s' :
     (hm : s'.mine = s.mine) (hmt : s'.mineTok = s.mineTok) (hht : s'.hfTok = s.hfTok)
     (hraw : s'.g.raw = s.g.raw) (hresv : s'.g.resv = s.g.resv)
     (hmk : s'.g.marks = s.g.marks.map (Marking.unmark s'.g.D)) (hpd : s'.g.pend = s.g.pend)
-    (hpk : s.g.PendKept s'.g) :
+    (hpk : s.g.PendKept s'.g) (hcw : s'.callWin = s.callWin) :
     DisciplineS Q P hf W s' :=
   (hd.otherStepP (h.otherStepP_call hd hlay htk hc hm hmt hht hraw hresv hmk hpd hpk)
-    fun w _ => by rw [hpd]).2.1
+    (fun w _ => by rw [hpd]) hcw fun _ _ _ _ => by rw [hpd]).2.1
 
 /-- **A deletion step keeps the operations' lenders**, given that no
 object it takes onto the deletion list is one of theirs (`hnew`): what an
@@ -461,12 +464,27 @@ persistent object and goes on by owning edges off the list
 (`GState.ChainTo`); a copy's source is parked by its writer
 (`EdgeWriter.parked`); a get window's ref has a lender of its own
 (`Lender.WinOK`): a parked reference to it, a chain ending in an owning
-edge to it, or a persistent count. -/
+edge to it, or a persistent count; a get lent by the call's loan
+(`Lender.call`) is in flight only at an open window, its loan's head funded
+by a reference the call or its caller holds (`DisciplineS.callLoan`), so at
+a closed window, or at an object the call and its caller hold no reference
+to (`hmh`), it keeps no such object. -/
 theorem DisciplineS.notKept_of_alone {W : List Nat} {s : RunState}
     (hd : DisciplineS Q P hf W s) {w : Nat} {ow : Obj} (hwo : s.g.V.heap w = some ow)
     (hrc : ow.1.rc ≠ 0) (hph : s.g.pendHeld w = 0)
+    (hmh : s.callWin = none ∨ s.mine w + hf w = 0)
     (hno : ∀ y, y ∉ s.g.D → ¬ s.g.OwnsEdge y w) (g' : GState) :
     ∀ op ∈ s.g.pend, w ∉ op.keptAt g' := by
+  -- a get lent by the call's loan: the window is open, and its loan's head
+  -- is funded by the call or its caller (`DisciplineS.callLoan`)
+  have hcall : ∀ {x v : Nat} {b : WinPhase} {chain : List Nat},
+      .refGet x v b (.call chain) ∈ s.g.pend →
+        s.mine w + hf w = 0 ∧ 0 < s.mine (chain.head?.getD x) + hf (chain.head?.getD x) :=
+    fun {x v b chain} hop => by
+      obtain ⟨hwx, hloan⟩ := hd.callLoan x v b chain hop
+      rcases hmh with hn | hm
+      · rw [hn] at hwx; cases hwx
+      · exact ⟨hm, hloan⟩
   have hpark : ∀ {op : PendingOp}, op ∈ s.g.pend → 0 < op.parked w → False := fun hop hp => by
     have := PendingOp.parked_le_pendHeld hop w; omega
   -- a lender's chain node
@@ -490,10 +508,14 @@ theorem DisciplineS.notKept_of_alone {W : List Nat} {s : RunState}
         have hh := GState.ChainTo.head_of_alone hch hw hno
         rw [hr] at hh; cases hh
         rw [hwo] at ho; cases ho; exact hrc h0
+      | call chain => exact (hok : False).elim
   -- a get window's ref
   have href : ∀ {op : PendingOp} {l : Lender}, op ∈ s.g.pend →
-      (∀ q, l.parkedAt q ≤ op.parked q) → l.WinOK s.g w → False := fun {op l} hop hle hok => by
-    rcases hok with hok | ⟨-, o, ho, h0⟩
+      (∀ q, l.parkedAt q ≤ op.parked q) →
+      (∀ chain, l = .call chain →
+        s.mine w + hf w = 0 ∧ 0 < s.mine (chain.head?.getD w) + hf (chain.head?.getD w)) →
+      l.WinOK s.g w → False := fun {op l} hop hle hcl hok => by
+    rcases hok with hok | ⟨-, o, ho, h0⟩ | ⟨chain, rfl, hc⟩
     · cases l with
       | parked q =>
         have e : q = w := hok
@@ -507,7 +529,13 @@ theorem DisciplineS.notKept_of_alone {W : List Nat} {s : RunState}
       | persistent chain =>
         obtain ⟨⟨-, hnd, -, src, hlast, hown⟩, -⟩ := hok
         exact hno src (hnd src (List.mem_of_getLast? hlast)) hown
+      | call chain => exact (hok : False).elim
     · rw [hwo] at ho; cases ho; exact hrc h0
+    · rcases hc with rfl | ⟨-, hnd, -, src, hlast, hown⟩
+      · obtain ⟨hm, hp⟩ := hcl [] rfl
+        simp only [List.head?_nil, Option.getD_none] at hp
+        omega
+      · exact hno src (hnd src (List.mem_of_getLast? hlast)) hown
   intro op hop hk
   have hok := hd.pendWF.lender op hop
   cases op with
@@ -523,14 +551,24 @@ theorem DisciplineS.notKept_of_alone {W : List Nat} {s : RunState}
   | refGet x v b l =>
     have hle : ∀ q, l.parkedAt q ≤ (PendingOp.refGet x v b l).parked q := fun q => by
       simp only [PendingOp.parked]; omega
+    have hcl : ∀ chain, l = .call chain →
+        s.mine w + hf w = 0 ∧ 0 < s.mine (chain.head?.getD x) + hf (chain.head?.getD x) :=
+      fun chain e => by subst e; exact hcall hop
     have hnodes' : w ∈ l.nodes → False := fun hw => by
-      rcases hok.2.2.2.2.2.1 with hl | ⟨rfl, -⟩
+      rcases hok.2.2.2.2.2.1 with hl | ⟨rfl, -⟩ | ⟨chain, rfl, hc⟩
       · exact hnodes hop hle hl hw
       · simp [Lender.nodes] at hw
+      · rcases hc with rfl | hc
+        · simp [Lender.nodes] at hw
+        · have hh := GState.ChainTo.head_of_alone hc hw hno
+          obtain ⟨hm, hp⟩ := hcl chain rfl
+          rw [hh] at hp
+          simp only [Option.getD_some] at hp
+          omega
     simp only [PendingOp.keptAt] at hk
     split at hk
     · rcases List.mem_cons.mp hk with rfl | hk
-      · exact href hop hle hok.2.2.2.2.2.1
+      · exact href hop hle hcl hok.2.2.2.2.2.1
       · exact hnodes' hk
     · exact hnodes' hk
   | release t a => simp [PendingOp.keptAt, PendingOp.nodes] at hk
@@ -668,8 +706,9 @@ theorem DelStep.pendKept_disc {W : List Nat} {c : Nat → Nat} {s s' : RunState}
     rcases List.mem_cons.mp hyD with rfl | hyD
     · obtain ⟨h1, hrc⟩ := rawCount_of_decRef_none hdec
       have hph : s.g.pendHeld y = 0 := by have := hd.committed y; omega
-      exact absurd hy (hd.notKept_of_alone hwo hrc hph
-        (hd.final_alone hr ha ho hw hwo h1).2 _ op hop)
+      have hal := hd.final_alone hr ha ho hw hwo h1
+      have hmh : s.mine y + hf y = 0 := by have := hd.committed y; have := hal.1; omega
+      exact absurd hy (hd.notKept_of_alone hwo hrc hph (.inr hmh) hal.2 _ op hop)
     · exact hyD
   | free _ _ _ _ _ _ _ _ hD => rw [hD] at hyD; exact List.mem_of_mem_erase hyD
   | _ => have e : s'.g.D = s.g.D := by assumption
@@ -703,9 +742,12 @@ for them (`OtherStepP.excl_keep`, `OtherStepP.laidE`), and the tokens
 theorem OtherStepP.cut {W E : List Nat} {c p : Nat → Nat} {s s' : RunState}
     (h : OtherStepP A [] Q P hf c p s s') (hd : DisciplineS Q P hf W s)
     (hkeep : ∀ w : EdgeWriter, w.dst ∈ W → s'.g.pend.count (.writer w) = s.g.pend.count (.writer w))
+    (hcw : s'.callWin = s.callWin)
+    (hrec : ∀ y, s.callWin = some y → s'.g.winCount y = s.g.winCount y ∧
+      ∀ w b l, .refGet y w b l ∈ s'.g.pend → .refGet y w b l ∈ s.g.pend)
     (hx : ∀ d ∈ E, CallExcl s d) (hV : s.LaidE A hf E) (ht : s.g.TokensOK) :
     DisciplineS Q P hf W s' ∧ (∀ d ∈ E, CallExcl s' d) ∧ s'.LaidE A hf E ∧ s'.g.TokensOK :=
-  ⟨(hd.otherStepP h hkeep).2.1, fun d hdE => h.excl_keep hd hkeep (hx d hdE),
+  ⟨(hd.otherStepPW h hkeep hcw hrec).2.1, fun d hdE => h.excl_keep hd hkeep (hx d hdE),
     h.laidE hd hkeep hx hV, EnvStepP.tokens h.step hV.1 ht⟩
 
 /-- **The call's loop step keeps the cut's facts** (`OtherStepP.cut`). -/
@@ -715,7 +757,7 @@ theorem OwnDelLoop.cut {W E : List Nat} {tid i : Nat} {act : DelAct} {s s₁ : R
     DisciplineS Q P hf W s₁ ∧ (∀ d ∈ E, CallExcl s₁ d) ∧ s₁.LaidE A hf E ∧ s₁.g.TokensOK := by
   obtain ⟨-, -, -, hs, hfr⟩ := h
   exact (hs.toDelStep.otherStepP_frame rfl hfr hd hV.1 htk).cut hd
-    (fun w _ => by rw [hfr.pend]) hx hV htk
+    (fun w _ => by rw [hfr.pend]) hfr.callWin (fun _ hy => nomatch hfr.noWin.symm.trans hy) hx hV htk
 
 /-- **The call's deletion's exit keeps the cut's facts** (`OtherStepP.cut`). -/
 theorem OwnDelFinish.cut {W E : List Nat} {tid i : Nat} {s s₁ : RunState}
@@ -724,14 +766,14 @@ theorem OwnDelFinish.cut {W E : List Nat} {tid i : Nat} {s s₁ : RunState}
     DisciplineS Q P hf W s₁ ∧ (∀ d ∈ E, CallExcl s₁ d) ∧ s₁.LaidE A hf E ∧ s₁.g.TokensOK := by
   obtain ⟨hs, hfr⟩ := h
   exact (hs.toDelStep.otherStepP_frame rfl hfr hd hV.1 htk).cut hd
-    (fun w _ => by rw [hfr.pend]) hx hV htk
+    (fun w _ => by rw [hfr.pend]) hfr.callWin (fun _ hy => nomatch hfr.noWin.symm.trans hy) hx hV htk
 
 /-! ## The split start's release transfer -/
 
 /-- The state with a release record closed and its reference left with
 the threads: `PendStep.relAbort`'s endpoint. -/
 def RunState.dropRel (s : RunState) (t a : Nat) : RunState :=
-  ⟨{ s.g with pend := s.g.pend.erase (.release t a) }, s.mine, s.mineTok, s.hfTok⟩
+  ⟨{ s.g with pend := s.g.pend.erase (.release t a) }, s.mine, s.mineTok, s.hfTok, s.callWin⟩
 
 /-- **Closing a release record with nothing else changed is another
 thread's step** (`PendStep.relAbort`), at a count its landing does not
@@ -787,7 +829,10 @@ theorem RunState.dropRel_otherStepP {Pw : Nat → Prop} {W : List Nat} {s : RunS
     callMarks := rfl
     pend_eq := .inr (.inl hP)
     pendFrame := fun op hop y hy o ho =>
-      ⟨⟨o, ho, rfl, id, fun _ h => h⟩, (hd.pendWF.lender op hop).keptAt_notD hy, fun _ => rfl⟩ }
+      ⟨⟨o, ho, rfl, id, fun _ h => h⟩, (hd.pendWF.lender op hop).keptAt_notD hy, fun _ => rfl⟩
+    noCallLoan := fun op hl => by
+      show (s.g.pend.erase (.release t a)).count op = s.g.pend.count op
+      exact List.count_erase_of_ne fun e => by subst e; simp [PendingOp.callLent] at hl }
 
 /-- **Closing the call's release record keeps the discipline**
 (`RunState.dropRel_otherStepP`, `DisciplineS.otherStepP`). -/
@@ -795,9 +840,11 @@ theorem DisciplineS.dropRel {W : List Nat} {s : RunState} {t a : Nat}
     (hd : DisciplineS Q P hf W s) (hrec : .release t a ∈ s.g.pend)
     (hno : ∀ o, s.g.V.heap a = some o → ¬ (Layout.rcStuckSt < o.1.rc ∧ o.1.rc < -1)) :
     DisciplineS Q P hf W (s.dropRel t a) :=
-  (hd.otherStepP (RunState.dropRel_otherStepP (A := .flat) hd hrec hno) fun w _ => by
+  (hd.otherStepP (RunState.dropRel_otherStepP (A := .flat) hd hrec hno) (fun w _ => by
     show (s.g.pend.erase (.release t a)).count _ = _
-    rw [List.count_erase]; simp).2.1
+    rw [List.count_erase]; simp) rfl fun _ _ op hop => by
+    show (s.g.pend.erase (.release t a)).count op = s.g.pend.count op
+    exact List.count_erase_of_ne fun e => hop (by subst e; rfl)).2.1
 
 /-- **The split start's parts**: its consumption and production, the
 record, the root at `-1`, the call marking nothing, the labelled start,
@@ -843,6 +890,10 @@ theorem OwnDelStart.otherStepP {W : List Nat} {tid a : Nat} {c p : Nat → Nat} 
   have hpm : (s.dropRel tid a).g.pendHeld a = 0 := by
     change s.mine a + hf a + s.g.markHeld a + s.g.pendHeld a + _ ≤ s.g.held a at hca
     omega
+  have hmm : (s.dropRel tid a).mine a + hf a = 0 := by
+    change s.mine a + hf a + s.g.markHeld a + s.g.pendHeld a + _ ≤ s.g.held a at hca
+    change s.mine a + hf a = 0
+    omega
   have hown := hd.held_alone ho haD h1 (by omega)
   refine hds'.otherStepP_call hdm hlay htk (fun q => ?_) hm hmt hht hraw hresv hmk hpd ?_
   · have h3 := hph q; have h4 := hd.committed q
@@ -852,7 +903,7 @@ theorem OwnDelStart.otherStepP {W : List Nat} {tid a : Nat} {c p : Nat → Nat} 
   · refine hds'.pendKept_of hdm.deletions hdm.pendWF.lender fun op hop y hy hyD => ?_
     rw [hD] at hyD
     rcases List.mem_cons.mp hyD with rfl | hyD
-    · exact absurd hy (hdm.notKept_of_alone ho (by rw [hrc]; decide) hpm
+    · exact absurd hy (hdm.notKept_of_alone ho (by rw [hrc]; decide) hpm (.inr hmm)
         (fun z _ hz => hown z hz) _ op hop)
     · exact hyD
 
@@ -878,9 +929,11 @@ theorem OwnDelStart.cut {W E : List Nat} {tid a : Nat} {c p : Nat → Nat} {s s�
       s.g.pend.count (.writer w) := fun w => by
     show (s.g.pend.erase (.release tid a)).count _ = _
     rw [List.count_erase]; simp
+  obtain ⟨hn, hn'⟩ := h.callWin_none
   obtain ⟨hd₁, hx₁, hV₁, ht₁⟩ := (RunState.dropRel_otherStepP (A := A) hd hrec hno).cut hd
-    (fun w _ => hk w) hx hV htk
-  exact (h.otherStepP hd hV.1 htk).cut hd₁ (fun w _ => by rw [hpd]; rfl) hx₁ hV₁ ht₁
+    (fun w _ => hk w) rfl (fun _ hy => nomatch hn.symm.trans hy) hx hV htk
+  exact (h.otherStepP hd hV.1 htk).cut hd₁ (fun w _ => by rw [hpd]; rfl) (hn'.trans hn.symm)
+    (fun _ hy => nomatch hn.symm.trans hy) hx₁ hV₁ ht₁
 /-! ## The deletion's structure across the call's own steps -/
 
 /-- A loop step replaces the run at its index, recording a release only
@@ -979,6 +1032,13 @@ structure RelOpen (tid a : Nat) (W : List Nat) (s : RunState) : Prop where
   /-- the record's target shared: the check opens a record only in the
   split band, and other threads' steps keep it shared -/
   shared : ∃ o, s.g.V.heap a = some o ∧ isUnshared o.1.rc = false
+  /-- the call's get window closed (GETWIN-2): the release runs on the
+  call's thread outside `lean_st_ref_get` (io.cpp:1531-1547 at the pin
+  4b0b4e96), so no get of the call's is in flight at an open release; the
+  check opens the record with the window closed and leaves it closed
+  (`OwnRel`'s `noWin`, `OwnRel.callWin_none`), and other threads' steps
+  keep it (`OtherStepT.callWin`) -/
+  noWin : s.callWin = none
 
 /-- The opening facts from the opening certificate, the target's
 sharedness supplied (`SeqR.open_shared` gives it from the discipline at
@@ -998,6 +1058,7 @@ theorem OpenCert.relOpen {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} {tid : Nat} 
     cases hr with
     | check bound => exact bound
   shared := hsh
+  noWin := h.callWin_none
 
 /-- The call marks nothing exactly when it has no marking. -/
 theorem GState.callIdle_of_callMarks {g g' : GState} (h : g'.marks.filter (·.byCall) = g.marks.filter (·.byCall))
@@ -1024,9 +1085,10 @@ theorem OwnRel.relOpen {tid : Nat} {hf : Nat → Nat} {W : List Nat} {a : Nat} {
     exact ⟨o, obj, isUnshared_eq_false_iff.mpr
       ⟨by have : Layout.rcStuckSt < Layout.rcStickyDrop := by decide
           omega, by omega⟩⟩
+  have hnw := h.callWin_none.2
   cases h with
   | check bound free _ _ _ _ _ _ _ _ _ _ _ dels _ _ marks pend =>
-  refine ⟨fun b => ?_, fun b => ?_, fun b => ?_, fun b => ?_, ?_, hW, bound, hsh⟩
+  refine ⟨fun b => ?_, fun b => ?_, fun b => ?_, fun b => ?_, ?_, hW, bound, hsh, hnw⟩
   · rw [pend, List.count_cons, List.count_eq_zero.mpr (ClosedEntry.not_rel free)]
     by_cases hb : b = a
     · subst hb; simp
@@ -1066,6 +1128,7 @@ theorem RelOpen.env {Ψ : RetPolicy} {Q P : Nat → Prop} {tid a : Nat} {hf c p 
   bound := hR.bound
   shared := h.shared_rel hd (List.count_pos_iff.mp (by
     rw [(hfr a).1, hR.recs a]; simp)) hR.shared
+  noWin := h.callWin.trans hR.noWin
 
 /-- **The split start opens the deletion's structure** at `del a 0`, the
 run's remaining reach shared supplied (`runShared₁`) and the discipline
@@ -1854,7 +1917,7 @@ theorem PhaseCut.release_dropPreGlobal {E W : List Nat} {s : RunState} {a : Nat}
   subst hW
   have hrec : .release tid a ∈ s.g.pend :=
     List.count_pos_iff.mp (by rw [hR.recs a]; simp)
-  have hdu := DisciplineS.iff_nil.mp (hd.unpark hrec ⟨o, ho, hsh⟩)
+  have hdu := (DisciplineS.iff_nil (by exact hR.noWin)).mp (hd.unpark hrec ⟨o, ho, hsh⟩)
   have hph := GState.pendHeld_erase_release hrec
   have hpa : 1 ≤ s.g.pendHeld a := by have := hph a; simp [single] at this; omega
   have hheld : 1 ≤ s.g.held a := by have := hd.committed a; omega
@@ -1876,7 +1939,7 @@ theorem PhaseCut.release_dropPreGlobal {E W : List Nat} {s : RunState} {a : Nat}
       rw [h1] at hsc; exact absurd hsc (by decide)
   have hpre := DisciplineP.dropPreGlobal_laidOff
     (s := ⟨{ s.g with pend := s.g.pend.erase (.release tid a) }, fun q => s.mine q + single a q,
-      s.mineTok, s.hfTok⟩) hdu hV.1 (by show 1 ≤ s.mine a + single a a; simp [single]) hX
+      s.mineTok, s.hfTok, s.callWin⟩) hdu hV.1 (by show 1 ≤ s.mine a + single a a; simp [single]) hX
     fun c hc o' ho' => ⟨hback c o' hc ho', scope.1 c hc, scope.2 c o' hc ho'⟩
   obtain ⟨h1, h2, -, h4⟩ := hpre
   exact ⟨h1, fun q => Nat.le_trans (Nat.le_add_left _ _) (h2 q), by simp [single], h4⟩

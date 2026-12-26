@@ -29,8 +29,8 @@ before the step:
   tokens then restored;
 - `OwnRel.final_disc`: the final landing returns the record's reference
   to the call and then is the call's ordinary whole drop
-  (`OwnStepS.prim` of `PrimX.decRefCold`, `OwnRel.final_ownStepS`), so
-  `DisciplineS.ownStepS` applies.
+  (`OwnStepS.prim` of `PrimX.decRefCold`, `OwnRel.final_ownStepSM`), so
+  `DisciplineS.ownStepM` applies (`OwnRel.final_mut`).
 
 Nothing here is trusted: theorems only.
 -/
@@ -83,23 +83,67 @@ section Check
 
 variable {Q P : Nat → Prop} {hf : Nat → Nat} {W : List Nat}
 
+/-- The call's release steps keep its get window token (`OwnRel`'s
+`callWin`). -/
+theorem OwnRel.callWin_eq {tid : Nat} {act : RelAct} {c p : Nat → Nat} {s s₁ : RunState}
+    (h : OwnRel A tid hf W act c p s s₁) : s₁.callWin = s.callWin := by
+  cases h <;> assumption
+
+/-- **A release step of the call's runs with its window closed** before
+and after it (`OwnRel`'s `noWin`, with its frame `callWin`). -/
+theorem OwnRel.callWin_none {tid : Nat} {act : RelAct} {c p : Nat → Nat} {s s₁ : RunState}
+    (h : OwnRel A tid hf W act c p s s₁) : s.callWin = none ∧ s₁.callWin = none := by
+  have hnw : s.callWin = none := by cases h <;> assumption
+  exact ⟨hnw, h.callWin_eq.trans hnw⟩
+
 /-- The check's endpoint: the record pushed, one of the call's references
 to `a` moved into it. -/
 theorem OwnRel.check_eq {tid a : Nat} {rcT : Int} {c p : Nat → Nat} {s s₁ : RunState}
     (h : OwnRel A tid hf W (.check a rcT) c p s s₁) :
     s₁ = ⟨{ s.g with pend := .release tid a :: s.g.pend }, fun q => s.mine q - single a q,
-      s.mineTok, s.hfTok⟩ := by
+      s.mineTok, s.hfTok, s.callWin⟩ := by
   cases h with
-  | check _ _ _ _ _ _ _ _ V rd held L D dels raw resv marks pend _ mine _ _ _ mineTok hfTok =>
-    obtain ⟨⟨V₁, rd₁, held₁, L₁, D₁, dels₁, raw₁, resv₁, marks₁, pend₁⟩, m₁, mt₁, ht₁⟩ := s₁
-    simp only at V rd held L D dels raw resv marks pend mine mineTok hfTok
-    subst V rd held L D dels raw resv marks pend mine mineTok hfTok
+  | check _ _ _ _ _ _ _ _ V rd held L D dels raw resv marks pend _ mine _ _ _ mineTok hfTok callWin =>
+    obtain ⟨⟨V₁, rd₁, held₁, L₁, D₁, dels₁, raw₁, resv₁, marks₁, pend₁⟩, m₁, mt₁, ht₁, cw₁⟩ := s₁
+    simp only at V rd held L D dels raw resv marks pend mine mineTok hfTok callWin
+    subst V rd held L D dels raw resv marks pend mine mineTok hfTok callWin
     rfl
 
-/-- **The check keeps `DisciplineS`.** -/
+/-- **An operation in flight's nodes are live**: one not lent by the call's
+loan by `GState.PendRoot.live`; the call's own get window by its chain
+(`Lender.WinOK`, whose `GState.ChainTo` keeps it off the deletion list). -/
+theorem DisciplineS.node_notD {s : RunState} (hd : DisciplineS Q P hf W s) {op : PendingOp}
+    (hop : op ∈ s.g.pend) {y : Nat} (hn : y ∈ op.nodes) : y ∉ s.g.D := by
+  cases hcl : op.callLent with
+  | false =>
+    exact (GState.PendRoot.live (m := fun q => s.mine q + hf q) hd.inv.1 hd.pendWF
+      (fun q => hd.committed q) (.inr (.inr ⟨op, hop, hcl, hn⟩))).elim
+      (fun h1 => (hd.inv.1.held_live h1).1) And.right
+  | true =>
+    cases op with
+    | refGet x w b l =>
+      cases l with
+      | call chain =>
+        obtain ⟨-, -, -, -, -, hok, -⟩ := hd.pendWF.lender _ hop
+        rcases hok with hok | ⟨e, -⟩ | ⟨chain', e, hch⟩
+        · simp [Lender.OK] at hok
+        · cases e
+        · cases e
+          rcases hch with rfl | hch
+          · simp [PendingOp.nodes, Lender.nodes] at hn
+          · exact hch.2.1 y hn
+      | _ => simp [PendingOp.callLent] at hcl
+    | _ => simp [PendingOp.callLent] at hcl
+
+/-- **The check keeps `DisciplineS`**: the check parks the call's
+reference to `a` only, and at its closed window (`OwnRel.callWin_none`) no
+record lent by the call's loan is in flight (`DisciplineS.noCallLoan`), so
+the call's window fields hold vacuously after it. -/
 theorem OwnRel.check_disc {tid a : Nat} {rcT : Int} {c p : Nat → Nat} {s s₁ : RunState}
     (h : OwnRel A tid hf W (.check a rcT) c p s s₁) (hd : DisciplineS Q P hf W s) :
     DisciplineS Q P hf W s₁ := by
+  have hna : ∀ x w b chain, .refGet x w b (.call chain) ∈ s.g.pend → chain.head?.getD x ≠ a :=
+    fun _ _ _ _ hm => absurd (hd.noCallLoan h.callWin_none.1 _ hm) (by simp [PendingOp.callLent])
   obtain ⟨o, obj, obs, lo, hi⟩ := h.check_range
   have notD : a ∉ s.g.D := by cases h with | check _ _ notD => exact notD
   have owned1 : 1 ≤ s.mine a := h.check_mine_pos
@@ -128,15 +172,15 @@ theorem OwnRel.check_disc {tid a : Nat} {rcT : Int} {c p : Nat → Nat} {s s₁ 
     · simp only [single, e, ↓reduceIte]; omega
   -- reaches after the check
   have hcall : ∀ x, CallAccessible hf ⟨{ s.g with pend := .release tid a :: s.g.pend },
-      fun q => s.mine q - single a q, s.mineTok, s.hfTok⟩ x → CallAccessible hf s x :=
+      fun q => s.mine q - single a q, s.mineTok, s.hfTok, s.callWin⟩ x → CallAccessible hf s x :=
     fun x hx => OwnedReach.frame (fun _ o ho => ⟨o, ho, rfl⟩) (fun _ _ => rfl)
       (fun r hr => hr.imp_left fun h' => by simp only at h'; omega) hx
   have hvis : ∀ x, Visible hf ⟨{ s.g with pend := .release tid a :: s.g.pend },
-      fun q => s.mine q - single a q, s.mineTok, s.hfTok⟩ x → Visible hf s x :=
+      fun q => s.mine q - single a q, s.mineTok, s.hfTok, s.callWin⟩ x → Visible hf s x :=
     fun x hx => OwnedReach.frame (fun _ o ho => ⟨o, ho, rfl⟩) (fun _ _ => rfl)
       (fun r hr => hr.imp_left fun h' => by simp only at h'; omega) hx
   have hother : ∀ x, OtherAccessible hf ⟨{ s.g with pend := .release tid a :: s.g.pend },
-      fun q => s.mine q - single a q, s.mineTok, s.hfTok⟩ x → OtherAccessible hf s x :=
+      fun q => s.mine q - single a q, s.mineTok, s.hfTok, s.callWin⟩ x → OtherAccessible hf s x :=
     fun x hx => OwnedReach.frame (fun _ o ho => ⟨o, ho, rfl⟩) (fun _ _ => rfl)
       (fun r hr => hr.imp_left fun h' => by
         simp only [GState.parkedHeld] at h' ⊢
@@ -145,7 +189,7 @@ theorem OwnRel.check_disc {tid a : Nat} {rcT : Int} {c p : Nat → Nat} {s s₁ 
         dsimp only at *
         omega) hx
   have haccS : ∀ x, AccessibleS hf W ⟨{ s.g with pend := .release tid a :: s.g.pend },
-      fun q => s.mine q - single a q, s.mineTok, s.hfTok⟩ x →
+      fun q => s.mine q - single a q, s.mineTok, s.hfTok, s.callWin⟩ x →
       AccessibleS hf W s x ∨ OwnedReach s.g.V.heap s.g.L (fun _ => True) (· = a) x := by
     intro x hx
     have hx' : OwnedReach s.g.V.heap s.g.L (fun _ => True) (fun r =>
@@ -215,12 +259,12 @@ theorem OwnRel.check_disc {tid a : Nat} {rcT : Int} {c p : Nat → Nat} {s s₁ 
             have := hph r
             simp only [single, e, ↓reduceIte, Nat.add_zero] at this
             rw [this] at hr
-            rcases hr with hr | hr | ⟨op, hop, hn⟩
+            rcases hr with hr | hr | ⟨op, hop, hcl, hn⟩
             · exact .inl hr
             · exact .inr (.inl (by simpa [GState.pendAcq, PendingOp.acquires] using hr))
             · rcases List.mem_cons.mp hop with rfl | hop
               · simp [PendingOp.nodes] at hn
-              · exact .inr (.inr ⟨op, hop, hn⟩)) hx
+              · exact .inr (.inr ⟨op, hop, hcl, hn⟩)) hx
       rcases OwnedReach.or_roots hx' with hx | hx
       · exact hd.pendPublic x hx
       · exact hpubA x hx
@@ -253,7 +297,21 @@ theorem OwnRel.check_disc {tid a : Nat} {rcT : Int} {c p : Nat → Nat} {s s₁ 
         hx.imp_left (hcall x)
       obtain ⟨h1, h2⟩ := hd.threadLocal x o' hx' ho' hu
       exact ⟨fun hs => (haccS x hs).elim h1 (hunsh x o' ho' hu), h2⟩
-    writerStale := hd.writerStale }
+    writerStale := hd.writerStale
+    callWin := hd.callWin_keepC rfl (fun y _ op hop => by
+      cases op with
+      | refGet x w b l => show (PendingOp.release tid a :: s.g.pend).count _ = _; simp
+      | _ => exact absurd rfl hop) fun _ e => nomatch h.callWin_none.1.symm.trans e
+    callLoan := fun x w b chain hm' => by
+      have hm : .refGet x w b (.call chain) ∈ s.g.pend := by
+        rcases List.mem_cons.mp hm' with e | h
+        · cases e
+        · exact h
+      obtain ⟨e, hl⟩ := hd.callLoan x w b chain hm
+      refine ⟨e, ?_⟩
+      simp only [RunState.CallLoan] at hl ⊢
+      have h0 : single a (chain.head?.getD x) = 0 := by simp [single, hna x w b chain hm]
+      omega }
 
 end Check
 
@@ -298,10 +356,7 @@ theorem OwnRel.commit_otherStepP {tid a : Nat} {c p : Nat → Nat} {s s₁ : Run
     fun x o' hx => update.body_back hx
   have hkeptD : ∀ op ∈ s.g.pend, ∀ y ∈ op.keptAt s₁.g, y ∉ s.g.D := by
     intro op hop y hy
-    have hnode : y ∈ op.nodes → y ∉ s.g.D := fun hn =>
-      (GState.PendRoot.live (m := fun q => s.mine q + hf q) hd.inv.1 hd.pendWF
-        (fun q => hd.committed q) (.inr (.inr ⟨op, hop, hn⟩))).elim
-        (fun h1 => (hd.inv.1.held_live h1).1) And.right
+    have hnode : y ∈ op.nodes → y ∉ s.g.D := fun hn => hd.node_notD hop hn
     cases op with
     | refGet x w b l =>
       simp only [PendingOp.keptAt] at hy
@@ -370,7 +425,9 @@ theorem OwnRel.commit_otherStepP {tid a : Nat} {c p : Nat → Nat} {s s₁ : Run
           rw [obj] at ho'; cases ho'
           refine ⟨({ o.1 with rc := o.1.rc + 1 }, o.2), by rw [hheap]; simp, rfl,
             fun h0 => absurd h0 (by omega), fun _ h0 => absurd h0 (by show o.1.rc + 1 ≠ 0; omega)⟩
-        · exact ⟨o', by rw [hheap]; simp only [e, ↓reduceIte]; exact ho', rfl, id, fun _ => id⟩ }
+        · exact ⟨o', by rw [hheap]; simp only [e, ↓reduceIte]; exact ho', rfl, id, fun _ => id⟩
+    noCallLoan := fun op hop => by
+      rw [pend]; exact List.count_erase_of_ne fun e => by subst e; simp [PendingOp.callLent] at hop }
 
 /-- **The nonfinal landing keeps `DisciplineS`.** -/
 theorem OwnRel.commit_disc {tid a : Nat} {c p : Nat → Nat} {s s₁ : RunState}
@@ -389,7 +446,12 @@ theorem OwnRel.commit_disc {tid a : Nat} {c p : Nat → Nat} {s s₁ : RunState}
       tokens := ⟨fun _ h => h.elim, fun _ h => by rcases h with h | h <;> exact h.elim⟩
       pendingEdge := ⟨hd.pendingEdge.ledger, hd.pendingEdge.dsts, hd.pendingEdge.wf,
         hd.pendingEdge.hidden⟩ }
-  obtain ⟨-, hd₁, -⟩ := hd₀.otherStepP (Ψ := []) (h.commit_otherStepP hd) hkeep
+  obtain ⟨-, hd₁, -⟩ := hd₀.otherStepP (Ψ := []) (h.commit_otherStepP hd) hkeep h.callWin_eq
+    fun _ _ op hop => by
+      cases h with
+      | commit _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ pend =>
+        show s₁.g.pend.count op = s.g.pend.count op
+        rw [pend]; exact List.count_erase_of_ne fun e => hop (by subst e; rfl)
   exact { hd₁ with
     tokens := htok
     pendingEdge := ⟨hd₁.pendingEdge.ledger, hd₁.pendingEdge.dsts, hd₁.pendingEdge.wf,
@@ -424,7 +486,7 @@ theorem DisciplineS.unpark {s : RunState} {tid a : Nat} (hd : DisciplineS Q P hf
     (hrec : .release tid a ∈ s.g.pend)
     (shared : ∃ o, s.g.V.heap a = some o ∧ isUnshared o.1.rc = false) :
     DisciplineS Q P hf W ⟨{ s.g with pend := s.g.pend.erase (.release tid a) },
-      fun q => s.mine q + single a q, s.mineTok, s.hfTok⟩ := by
+      fun q => s.mine q + single a q, s.mineTok, s.hfTok, s.callWin⟩ := by
   have hph := GState.pendHeld_erase_release hrec
   have hw := GState.writers_erase_release s.g tid a
   have hpa : 1 ≤ s.g.pendHeld a := by have := hph a; simp [single] at this; omega
@@ -445,13 +507,13 @@ theorem DisciplineS.unpark {s : RunState} {tid a : Nat} (hd : DisciplineS Q P hf
     obtain ⟨o, ho, hs⟩ := shared
     exact .root (.inr ⟨⟨o, ho, hs, .inr (hpubA a (.root rfl)).1⟩, haD⟩)
   have hvis : ∀ x, Visible hf ⟨{ s.g with pend := s.g.pend.erase (.release tid a) },
-      fun q => s.mine q + single a q, s.mineTok, s.hfTok⟩ x → Visible hf s x := fun x hx => by
+      fun q => s.mine q + single a q, s.mineTok, s.hfTok, s.callWin⟩ x → Visible hf s x := fun x hx => by
     refine hx.trans_roots fun r hr => ?_
     by_cases e : r = a
     · subst e; exact hvisA
     · exact .root (hr.imp_left fun h' => by simp only [single, e, ↓reduceIte, Nat.add_zero] at h'; exact h')
   have hcall : ∀ x, CallAccessible hf ⟨{ s.g with pend := s.g.pend.erase (.release tid a) },
-      fun q => s.mine q + single a q, s.mineTok, s.hfTok⟩ x →
+      fun q => s.mine q + single a q, s.mineTok, s.hfTok, s.callWin⟩ x →
       CallAccessible hf s x ∨ OwnedReach s.g.V.heap s.g.L (fun _ => True) (· = a) x := by
     intro x hx
     have hx' : OwnedReach s.g.V.heap s.g.L (fun _ => True) (fun r =>
@@ -464,7 +526,7 @@ theorem DisciplineS.unpark {s : RunState} {tid a : Nat} (hd : DisciplineS Q P hf
           exact h') hx
     exact OwnedReach.or_roots hx'
   have hother : ∀ x, OtherAccessible hf ⟨{ s.g with pend := s.g.pend.erase (.release tid a) },
-      fun q => s.mine q + single a q, s.mineTok, s.hfTok⟩ x → OtherAccessible hf s x :=
+      fun q => s.mine q + single a q, s.mineTok, s.hfTok, s.callWin⟩ x → OtherAccessible hf s x :=
     fun x hx => OwnedReach.frame (fun _ o ho => ⟨o, ho, rfl⟩) (fun _ _ => rfl)
       (fun r hr => hr.imp_left fun h' => by
         simp only [GState.parkedHeld] at h' ⊢
@@ -475,7 +537,7 @@ theorem DisciplineS.unpark {s : RunState} {tid a : Nat} (hd : DisciplineS Q P hf
   have hcp : ∀ r, ({ s.g with pend := s.g.pend.erase (.release tid a) } : GState).callPark (· ∈ W) r =
       s.g.callPark (· ∈ W) r := fun r => by unfold GState.callPark; rw [hw]
   have haccS : ∀ x, AccessibleS hf W ⟨{ s.g with pend := s.g.pend.erase (.release tid a) },
-      fun q => s.mine q + single a q, s.mineTok, s.hfTok⟩ x → AccessibleS hf W s x :=
+      fun q => s.mine q + single a q, s.mineTok, s.hfTok, s.callWin⟩ x → AccessibleS hf W s x :=
     fun x hx => OwnedReach.frame (fun _ o ho => ⟨o, ho, rfl⟩) (fun _ _ => rfl)
       (fun r hr => hr.imp_left fun h' => by
         have := hcp r
@@ -595,7 +657,12 @@ theorem DisciplineS.unpark {s : RunState} {tid a : Nat} (hd : DisciplineS Q P hf
       exact ⟨fun hs => h1 (haccS x hs), h2⟩
     writerStale := fun w hw' hW y hy x hx => by
       rw [hw] at hw'
-      exact hd.writerStale w hw' hW y hy x hx }
+      exact hd.writerStale w hw' hW y hy x hx
+    callWin := hd.callWin_keepC rfl (fun _ _ op hop => by
+      show (s.g.pend.erase _).count op = _
+      exact List.count_erase_of_ne fun e => hop (by subst e; rfl)) fun _ _ _ => Nat.le_add_right _ _
+    callLoan := hd.callLoan_mono rfl (fun _ => Nat.le_add_right _ _)
+      fun _ hop _ => List.mem_of_mem_erase hop }
 
 /-- **The final landing's adapter to the call's whole drop**: from the
 state with the record's reference returned to the call, the final
@@ -604,15 +671,18 @@ reference the record's (`own := single a`). Each heap entry it changes is
 in the target's owning reach, which is shared, so none had a positive
 count before the step (`stQ`), and the call reaches it through the
 returned reference (`access`). -/
-theorem OwnRel.final_ownStepS {Ψ : RetPolicy} {Q₀ : Nat → Prop} {tid a : Nat} {c p : Nat → Nat}
+theorem OwnRel.final_ownStepSM {Ψ : RetPolicy} {Q₀ : Nat → Prop} {tid a : Nat} {c p : Nat → Nat}
     {s s₁ : RunState} (h : OwnRel A tid hf W (.final a) c p s s₁) (hd : DisciplineS Q P hf W s) :
     OwnStepS A Ψ Q₀ Q tid (fun d => d ∈ W ∨ d ∈ ({ s.g with pend := s.g.pend.erase (.release tid a) } :
         GState).callW W s₁.g) hf c p
       ⟨{ s.g with pend := s.g.pend.erase (.release tid a) }, fun q => s.mine q + single a q,
-        s.mineTok, s.hfTok⟩ s₁ := by
+        s.mineTok, s.hfTok, s.callWin⟩ s₁ ∧
+    OwnStepM A Ψ Q₀ Q hf c p
+      ⟨{ s.g with pend := s.g.pend.erase (.release tid a) }, fun q => s.mine q + single a q,
+        s.mineTok, s.hfTok, s.callWin⟩ s₁ := by
   cases h with
   | @final _ _ _ o L₂ hrec obj rc pre cold skipsAt skips L held inv D dels raw resv marks pend mine idle
-      mineTok hfTok =>
+      mineTok hfTok callWin noWin =>
   have hroot : ∀ o', s.g.V.heap a = some o' → o'.1.rc = 1 ∨ o'.1.rc < 0 :=
     fun o' ho' => by rw [obj] at ho'; cases ho'; exact .inr (by omega)
   have hpa : 1 ≤ s.g.pendHeld a := by
@@ -624,49 +694,104 @@ theorem OwnRel.final_ownStepS {Ψ : RetPolicy} {Q₀ : Nat → Prop} {tid a : Na
     fun x hx => DropTouches.ownedReach pre.2.2.2.1 (DropBy.touches (DecRefCold.toDecRef hroot cold) hx)
   have hshared : ∃ o, s.g.V.heap a = some o ∧ isUnshared o.1.rc = false :=
     ⟨o, obj, by rw [rc]; decide⟩
-  exact .prim
-    ⟨.decRefCold pre hroot cold skipsAt skips |> fun h => L ▸ h, by
+  refine ⟨.prim ?step ?stQ ?cons ?mn ?acc mineTok hfTok idle callWin noWin,
+    .prim (?step).envPrim ?stQ ?cons ?mn ?acc mineTok hfTok idle⟩
+  case step =>
+    exact ⟨.decRefCold pre hroot cold skipsAt skips |> fun h => L ▸ h, by
         rw [held]; funext q; simp, D, inv, dels, raw, resv, marks, pend⟩
-    (fun x o' _ ho' hpos => Classical.byContradiction fun hne => by
+  case stQ =>
+    exact (fun x o' _ ho' hpos => Classical.byContradiction fun hne => by
       obtain ⟨⟨o'', ho'', hs⟩, -⟩ := hd.reach_shared hshared pre.live.1 hpubA (htouch x hne)
       change s.g.V.heap x = some o' at ho'
       rw [ho'] at ho''; cases ho''
       unfold isUnshared at hs; simp only [Bool.or_eq_false_iff, decide_eq_false_iff_not] at hs
       omega)
-    (fun q => by show single a q ≤ s.mine q + single a q; omega)
-    (by rw [mine]; funext q; show s.mine q = s.mine q + single a q + 0 - single a q; omega)
-    (fun x hx => by
+  case cons =>
+    exact (fun q => by show single a q ≤ s.mine q + single a q; omega)
+  case mn =>
+    exact (by rw [mine]; funext q; show s.mine q = s.mine q + single a q + 0 - single a q; omega)
+  case acc =>
+    exact (fun x hx => by
       rcases hx with hx | hx
       · exact .inr ((htouch x hx).trans_roots fun r hr => .root (.inl (by
           subst hr; show 0 < s.mine r + single r r + hf r; simp [single]; omega)))
       · exact absurd hx (Nat.lt_irrefl 0))
-    mineTok hfTok idle
 
-/-- **The final landing keeps `DisciplineS`**: the record's reference
-returned to the call (`DisciplineS.unpark`), then the call's whole drop
-(`OwnRel.final_ownStepS`, `DisciplineS.ownStepS`), the writers as they
-were. -/
-theorem OwnRel.final_disc {tid a : Nat} {c p : Nat → Nat} {s s₁ : RunState}
+/-- `OwnRel.final_ownStepSM`'s split step. -/
+theorem OwnRel.final_ownStepS {Ψ : RetPolicy} {Q₀ : Nat → Prop} {tid a : Nat} {c p : Nat → Nat}
+    {s s₁ : RunState} (h : OwnRel A tid hf W (.final a) c p s s₁) (hd : DisciplineS Q P hf W s) :
+    OwnStepS A Ψ Q₀ Q tid (fun d => d ∈ W ∨ d ∈ ({ s.g with pend := s.g.pend.erase (.release tid a) } :
+        GState).callW W s₁.g) hf c p
+      ⟨{ s.g with pend := s.g.pend.erase (.release tid a) }, fun q => s.mine q + single a q,
+        s.mineTok, s.hfTok, s.callWin⟩ s₁ :=
+  (h.final_ownStepSM hd).1
+
+/-- **The final landing keeps `DisciplineS`, moving the counts as a legacy
+own step does**: the record's reference returned to the call
+(`DisciplineS.unpark`), then the call's whole drop
+(`OwnRel.final_ownStepSM`), the legacy one (`DisciplineS.ownStepM`, the
+call's window closed before and after it: `OwnRel.callWin_none`), the
+writers as they were. -/
+theorem OwnRel.final_mut {tid a : Nat} {c p : Nat → Nat} {s s₁ : RunState}
     (h : OwnRel A tid hf W (.final a) c p s s₁) (hd : DisciplineS Q P hf W s) :
-    DisciplineS Q P hf W s₁ := by
+    Rely Q hf s.g.V.heap s₁.g.V.heap ∧ DisciplineS Q P hf W s₁ ∧ s₁.g.Inv ∧
+      ∀ b o o', Q b → s.g.V.heap b = some o → s₁.g.V.heap b = some o' → o.1.rc < 0 →
+        RelyCount (hf b) o.1.rc o'.1.rc ∨
+          (¬ Q b ∧ LentMark (hf b) o o' ∧ ¬ CountMove o.1.rc o'.1.rc) := by
   have hrec := h.final_rec
   have hshared : ∃ o, s.g.V.heap a = some o ∧ isUnshared o.1.rc = false := by
     cases h with
     | final _ obj rc => exact ⟨_, obj, by rw [rc]; decide⟩
-  have hpend : s₁.g.pend = s.g.pend.erase (.release tid a) := by
-    cases h with
-    | final _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ pend => exact pend
   have hd' := hd.unpark hrec hshared
-  have hst := h.final_ownStepS (Ψ := []) (Q₀ := Q) hd
-  have hd₁ := hd'.ownStepS hst (fun _ h => h) (fun _ hq hn => absurd hq hn)
-  have hw₁ : s₁.g.writers = s.g.writers := by
-    unfold GState.writers; rw [hpend]; exact GState.writers_erase_release s.g tid a
-  refine hd₁.congrW fun w hw => ?_
-  rw [hw₁] at hw
-  have hm : w.dst ∈ s.g.writers.map (·.dst) := List.mem_map_of_mem hw
-  simp only [GState.callW, List.mem_filter, decide_eq_true_eq, hw₁, GState.writers_erase_release]
-  exact ⟨fun h => ⟨hm, .inl h⟩, fun h => h.2.resolve_right (not_not_intro hm)⟩
+  have hst := h.final_ownStepSM (Ψ := []) (Q₀ := Q) hd
+  obtain ⟨hnw, hnw'⟩ := h.callWin_none
+  exact DisciplineS.ownStepM (s := ⟨{ s.g with pend := s.g.pend.erase (.release tid a) },
+      fun q => s.mine q + single a q, s.mineTok, s.hfTok, s.callWin⟩) hst.2 (fun _ h => h)
+    (fun _ hq hn => absurd hq hn) hd' hnw hnw'
+
+/-- **The final landing keeps `DisciplineS`** (`OwnRel.final_mut`). -/
+theorem OwnRel.final_disc {tid a : Nat} {c p : Nat → Nat} {s s₁ : RunState}
+    (h : OwnRel A tid hf W (.final a) c p s s₁) (hd : DisciplineS Q P hf W s) :
+    DisciplineS Q P hf W s₁ :=
+  (h.final_mut hd).2.1
 
 end Final
+
+/-! ## A get of the call's changes the operations in flight (GETWIN-2) -/
+
+section Window
+
+variable {Q : Nat → Prop} {hf : Nat → Nat} {W : List Nat}
+
+/-- **A get of the call's changes the operations in flight**: it adds a
+get record, advances one (its count before the advance drops), or erases
+one. -/
+theorem OwnGet.pend_ne {tid : Nat} {cw : Nat → Prop} {c p : Nat → Nat}
+    {s s₁ : RunState} {x w : Nat} (g : OwnGet A Q tid cw hf c p s s₁ x w) :
+    s₁.g.pend ≠ s.g.pend := by
+  intro hp
+  rcases g.phase with ⟨-, -, -, _, e⟩ | ⟨-, -, -, l, b, b', hm, hadv, e, -⟩ | ⟨-, -, -, _, hm, e, -⟩
+  · have := congrArg List.length (hp.symm.trans e.1)
+    simp only [List.length_cons] at this; omega
+  · have hne : PendingOp.refGet x w b' l ≠ .refGet x w b l := fun e' => by
+      cases e'; rcases hadv with ⟨rfl, h⟩ | ⟨rfl, h⟩ | ⟨rfl, h⟩ <;> cases h
+    -- the advanced record's count drops to none
+    have h0 : (s.g.pend.map fun e => if e = .refGet x w b l then .refGet x w b' l else e).count
+        (.refGet x w b l) = 0 := by
+      rw [List.count_eq_zero]
+      intro hm'
+      obtain ⟨e', -, he⟩ := List.mem_map.mp hm'
+      by_cases h : e' = .refGet x w b l
+      · simp only [h, ↓reduceIte] at he; exact hne he
+      · simp only [h, ↓reduceIte] at he
+    have := List.count_pos_iff.mpr hm
+    rw [← e, hp] at h0; omega
+  · have := congrArg List.length (hp.symm.trans e)
+    rw [List.length_erase_of_mem hm] at this
+    have := List.length_pos_of_mem hm
+    omega
+
+end Window
+
 
 end LeanObjectModel

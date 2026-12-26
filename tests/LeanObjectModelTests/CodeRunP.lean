@@ -297,7 +297,8 @@ def mc : Nat → Nat := fun y => if y = 0x100 then 1 else 0
 
 /-- The caller: holding one reference to `g` itself. -/
 def σc : RunState :=
-  ⟨⟨V₃, readerOf l₃, heldOf hl₃, [], [], [], [], [], [], []⟩, mc, fun _ => False, fun _ => False⟩
+  ⟨⟨V₃, readerOf l₃, heldOf hl₃, [], [], [], [], [], [], []⟩, mc,
+      fun _ => False, fun _ => False, none⟩
 
 /-- The callee's state after the other thread's write. -/
 def τ₃ : RunState :=
@@ -374,6 +375,7 @@ theorem reach₃ {z : Nat} (h : OwnedReach σc.g.V.heap σc.g.L (fun _ => True) 
     subst ih; cases ho; simp [LeanObjectModelTests.RelySteps.box, ObjBody.refs, ObjBody.fields] at hlt
 
 theorem discC₀ : Discipline Q₃ hf σc where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := ⟨globalCount_of_check (l := l₃) (hl := hl₃) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show (if q = 0x100 then 1 else 0) + hf q ≤ heldOf hl₃ q
@@ -439,7 +441,7 @@ theorem stepD : OtherStepP A [(Q₃, hf)] Q₃ P₃ hf2 c p (σc.callee a₀) τ
     (fun _ h => by rcases h with h | h | h <;> exact h.elim), OtherStep.staleRule_of fun _ _ _ _ => rfl,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl,
-    GState.PendKept.of_nil rfl⟩
+    GState.PendKept.of_nil rfl, fun _ _ => rfl⟩
   · show c y ≤ heldOf hl₃ y
     rw [c_eq, held₃_eq]; (repeat' split) <;> omega
   · rw [c_eq] at hy
@@ -615,7 +617,7 @@ def w₅ : GState :=
 
 /-- The callee's entry, `σc`'s state with the window open: the call
 holds the argument's reference to `g`. -/
-def σw : RunState := ⟨w₅, mc, fun _ => False, fun _ => False⟩
+def σw : RunState := ⟨w₅, mc, fun _ => False, fun _ => False, none⟩
 
 def V₅ : AllocView := ⟨.ofList l₅, [], [(0x40, 16), (0x80, 16), (0x100, 16)]⟩
 
@@ -711,7 +713,10 @@ theorem otherW : OtherStepP A [] Q₃ P₃ hf (fun _ => 0)
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ hw _ => absurd hw (by simp [σc, GState.writers]), rfl, .inr (.inl open₅),
-    fun _ h => absurd h (by simp [σc])⟩
+    fun _ h => absurd h (by simp [σc]), fun op h => by
+      have hz : ∀ l : List PendingOp, (∀ o ∈ l, o.callLent = false) → l.count op = 0 :=
+        fun l hl => List.count_eq_zero.mpr fun hm => by rw [hl _ hm] at h; cases h
+      rw [hz _ (by simp [σw, w₅, PendingOp.callLent]), hz _ (by simp [σc, PendingOp.callLent])]⟩
   · show 0 + (if q = 0x100 then 1 else 0) + hf q ≤ heldOf hl₃ q
     rw [hf_eq, held₃_eq]; (repeat' split) <;> omega
   · rw [GState.markHeld_nil rfl]
@@ -835,7 +840,8 @@ def VS : AllocView := ⟨.ofList lS, [], [(0x40, 16), (0x100, 16)]⟩
 /-- The callee's entry: the call holds the argument's reference to `g`,
 the caller's frame `hf` the other. -/
 def σS : RunState :=
-  ⟨⟨VS, readerOf lS, heldOf hlS, [], [], [], [], [], [], []⟩, mc, fun _ => False, fun _ => False⟩
+  ⟨⟨VS, readerOf lS, heldOf hlS, [], [], [], [], [], [], []⟩, mc,
+      fun _ => False, fun _ => False, none⟩
 
 theorem heldS_eq (y : Nat) : heldOf hlS y = (if y = 0x40 then 1 else 0) + if y = 0x100 then 2 else 0 := by
   by_cases h1 : y = 0x40
@@ -873,6 +879,7 @@ theorem not_reachS {roots : Nat → Prop} (hr : ¬ roots 0x100) :
     rw [key _ (mem_of_lookup hy)] at hlt; exact absurd hlt (by simp)
 
 theorem discS : Discipline Q₃ hf σS where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := ⟨globalCount_of_check (l := lS) (hl := hlS) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show (if q = 0x100 then 1 else 0) + hf q ≤ heldOf hlS q

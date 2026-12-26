@@ -67,6 +67,10 @@ Proved:
   projects to the call's (`CallWitnessMatch`): an environment block keeps
   the call's ticket open (`Replay.callTicket_kept`), so the call's next own
   step lands the ticket its check opened, with the check's record;
+- `TicketWitnessMatchGet.toCallWitnessMatchGet`: with the call's get's
+  records the call's actor's (`TicketWitnessMatchGet`, GETWIN-2), the
+  projection carries them (`CallWitnessMatchGet`); its base is
+  `toCallWitnessMatch`'s;
 - `TicketWitnessMatch.sized_of_small`: a short history with few tickets
   open is sized.
 
@@ -165,6 +169,21 @@ structure TicketWitnessMatch (C : Context) (h : History) (w : C11Witness)
     ∃ c p, w.checks[index l t]? = some c ∧ c.target = ⟨t.target, birth l t.target⟩ ∧
       c.land = some (p, modAt (l + 1) t.target) ∧ modAt l t.target + 1 = modAt (l + 1) t.target ∧
       (b.call = some .land → c.actor = ⟨C.tid, incarnation⟩)
+
+/-- **A ticket match with the call's get** (not trusted: a premise, like
+`TicketWitnessMatch`, GETWIN-2): the record of the call's get's test (a
+block with `.getCheck`, at the opening's post-cut) and of its landing
+(`.getLand`, at the landing's pre-cut) the call's actor's. The consumers
+take `TicketWitnessMatch`; `SelectedRun.ticketMatchGet` gives this, and
+`toCallWitnessMatchGet` projects it to the call's (`CallWitnessMatchGet`). -/
+structure TicketWitnessMatchGet (C : Context) (h : History) (w : C11Witness)
+    extends TicketWitnessMatch C h w where
+  getOpening : ∀ (j : Nat) (b : Block) (t : Ticket) (c : CheckedAdd), h.blocks[j]? = some b →
+    b.call = some .getCheck → b.motion = .opens t → w.checks[index (j + 1) t]? = some c →
+    c.actor = ⟨C.tid, incarnation⟩
+  getLanding : ∀ (l : Nat) (b : Block) (t : Ticket) (c : CheckedAdd), h.blocks[l]? = some b →
+    b.call = some .getLand → b.motion = .lands t → w.checks[index l t]? = some c →
+    c.actor = ⟨C.tid, incarnation⟩
 
 /-! ## The workload's count -/
 
@@ -780,7 +799,7 @@ theorem Replay.callTicket_kept {C : Context} {h : History} {W : List Nat} {s : R
   | opens u => exact fun _ hrep => by rw [hrep.1]; exact List.mem_cons_of_mem _ ht
   | lands u =>
     intro he hrep
-    have hne : t ≠ u := fun e => he.2.1 (e ▸ hc)
+    have hne : t ≠ u := fun e => he.2.1.1 (e ▸ hc)
     rw [hrep.1.2.1]
     exact (List.mem_erase_of_ne hne).mpr ht
 
@@ -855,7 +874,7 @@ def TicketWitnessMatch.toCallWitnessMatch {C : Context} {h : History} {W : List 
       hbetween d (Nat.le_refl _) x hx
     obtain ⟨x', st, hx', -, himg⟩ := hr.callImage hbl hll
     rw [hx] at hx'; cases hx'
-    obtain ⟨u', hu', hid⟩ := himg.1 t htx hct
+    obtain ⟨u', hu', hid⟩ := himg.1.1 t htx hct
     rw [hmu] at hu'; cases hu'
     have hrep := hr.1.2.2 _ x bl hx hbl
     rw [hmu] at hrep
@@ -875,6 +894,181 @@ def TicketWitnessMatch.toCallWitnessMatch {C : Context} {h : History} {W : List 
 theorem TicketWitnessMatch.toCallWitnessMatch_record {C : Context} {h : History} {W : List Nat}
     {s : RunState} {tr : List RunStep} {w : C11Witness} (m : TicketWitnessMatch C h w)
     (hr : Replay C h W s tr) : (m.toCallWitnessMatch hr).record = m.recordOf := rfl
+
+/-! ## The call's get ticket across a replay (GETWIN-2) -/
+
+/-- The state after a step of the trace. -/
+theorem RunStep.last_take_succ {s : RunState} {tr : List RunStep} {k : Nat} {st : RunStep}
+    (h : tr[k]? = some st) : RunStep.last s (tr.take (k + 1)) = st.post := by
+  have htake : tr.take (k + 1) = tr.take k ++ [st] := by
+    rw [List.take_add_one, h]
+    rfl
+  rw [htake, RunStep.last_append]
+
+/-- **An environment block keeps the call's window token**
+(`OtherStepT.callWin`). -/
+theorem Replay.env_callWin {C : Context} {h : History} {W : List Nat} {s : RunState}
+    {tr : List RunStep} (hr : Replay C h W s tr) {k : Nat} {b : Block}
+    (hb : h.blocks[k]? = some b) (hn : b.call = none) :
+    (RunStep.last s (tr.take (k + 1))).callWin = (RunStep.last s (tr.take k)).callWin := by
+  obtain ⟨x, hx⟩ := History.cut_of_block hb
+  have hk : k < tr.length := by
+    rw [← hr.2.1]; exact (List.getElem?_eq_some_iff.mp hb).1
+  have himg := (hr.2.2.2.2 k x b tr[k] hx hb (List.getElem?_eq_getElem hk)).2
+  have he : EnvImage C (GRunS.endW W s (tr.take k)) (RunStep.last s (tr.take k)) tr[k] b.motion := by
+    rw [hn] at himg; exact himg
+  rw [RunStep.last_take_succ (List.getElem?_eq_getElem hk)]
+  exact he.1.callWin
+
+/-- **The call's get test opens its get ticket and keeps its window**: a
+`.getCheck` block opens a ticket on the record of the window the token
+names before it, and the token names it after (`WinGet`'s `OwnGet`: not
+the opening, the token set before; not the close, which erases a record
+where the test replaces one). -/
+theorem Replay.getCheck_win {C : Context} {h : History} {W : List Nat} {s : RunState}
+    {tr : List RunStep} (hr : Replay C h W s tr) {j : Nat} {b : Block}
+    (hb : h.blocks[j]? = some b) (hl : b.call = some .getCheck) :
+    ∃ t x l, b.motion = .opens t ∧ t.record = .refGet x t.target .checked l ∧
+      (RunStep.last s (tr.take j)).callWin = some x ∧
+      (RunStep.last s (tr.take (j + 1))).callWin = some x := by
+  obtain ⟨y, st, -, hst, hi⟩ := hr.callImage hb hl
+  rw [RunStep.last_take_succ hst]
+  revert hi
+  cases b.motion with
+  | ordinary => exact fun hi => hi.2.elim
+  | lands t => exact fun hi => hi.2.elim
+  | opens t =>
+    intro hi
+    obtain ⟨-, ⟨x, l, hrec, hw, -, hpend⟩, -⟩ := hi.2
+    obtain ⟨x', w, og⟩ := hi.1.2.2 (.inl (by rw [hw]; rfl))
+    refine ⟨t, x, l, rfl, hrec, hw, ?_⟩
+    rcases og.phase with ⟨h1, -⟩ | ⟨h1, h2, -⟩ | ⟨-, -, -, l', hm, hpe, -⟩
+    · rw [hw] at h1; cases h1
+    · rw [hw] at h1; cases h1; exact h2
+    · exfalso
+      have e := congrArg List.length (hpend.symm.trans hpe)
+      rw [List.length_map, List.length_erase_of_mem hm] at e
+      have := List.length_pos_of_mem hm
+      omega
+
+/-- **An environment block keeps the call's get ticket open**, while the
+token names its window: another thread's step lands no ticket of the
+call's get (`EnvImage`). -/
+theorem Replay.callGetTicket_kept {C : Context} {h : History} {W : List Nat} {s : RunState}
+    {tr : List RunStep} (hr : Replay C h W s tr) {t : Ticket} {x₀ : Nat} {l₀ : Lender}
+    (hrec : t.record = .refGet x₀ t.target .checked l₀) {k : Nat} {x : Snapshot} {b : Block}
+    (hx : h.cuts[k]? = some x) (hb : h.blocks[k]? = some b) (hn : b.call = none)
+    (hw : (RunStep.last s (tr.take k)).callWin = some x₀) (ht : t ∈ x.opened) :
+    t ∈ b.post.opened := by
+  have hk : k < tr.length := by
+    rw [← hr.2.1]; exact (List.getElem?_eq_some_iff.mp hb).1
+  have himg := (hr.2.2.2.2 k x b tr[k] hx hb (List.getElem?_eq_getElem hk)).2
+  have he : EnvImage C (GRunS.endW W s (tr.take k)) (RunStep.last s (tr.take k)) tr[k] b.motion := by
+    rw [hn] at himg; exact himg
+  have hg : t.ofCallGet (RunStep.last s (tr.take k)) := ⟨x₀, l₀, hrec, hw⟩
+  have hrep := hr.1.2.2 k x b hx hb
+  revert he hrep
+  cases b.motion with
+  | ordinary => exact fun _ hrep => by rw [hrep.1]; exact ht
+  | opens u => exact fun _ hrep => by rw [hrep.1]; exact List.mem_cons_of_mem _ ht
+  | lands u =>
+    intro he hrep
+    have hne : t ≠ u := fun e => he.2.1.2 (e ▸ hg)
+    rw [hrep.1.2.1]
+    exact (List.mem_erase_of_ne hne).mpr ht
+
+/-- **The call's get ticket stays open, its record and the token kept**,
+across environment blocks. -/
+theorem TicketWitnessMatch.callGetTicket_stays {C : Context} {h : History} {W : List Nat}
+    {s : RunState} {tr : List RunStep} {w : C11Witness} (m : TicketWitnessMatch C h w)
+    (hr : Replay C h W s tr) {t : Ticket} {x₀ : Nat} {l₀ : Lender}
+    (hrec : t.record = .refGet x₀ t.target .checked l₀) {j l : Nat} {y₀ : Snapshot}
+    (hy₀ : h.cuts[j + 1]? = some y₀) (ht : t ∈ y₀.opened)
+    (hw : (RunStep.last s (tr.take (j + 1))).callWin = some x₀)
+    (hbetween : ∀ (k : Nat) (bk : Block), j < k → k < l → h.blocks[k]? = some bk → bk.call = none) :
+    ∀ d, j + 1 + d ≤ l → ∀ y, h.cuts[j + 1 + d]? = some y →
+      t ∈ y.opened ∧ m.index (j + 1 + d) t = m.index (j + 1) t ∧
+        (RunStep.last s (tr.take (j + 1 + d))).callWin = some x₀
+  | 0, _, y, hy => by
+    rw [Nat.add_zero, hy₀] at hy; cases hy
+    exact ⟨ht, rfl, hw⟩
+  | d + 1, hd, y, hy => by
+    obtain ⟨b, hb, rfl⟩ := History.block_of_cut (show h.cuts[j + 1 + d + 1]? = some y from hy)
+    obtain ⟨y', hy'⟩ := History.cut_of_block hb
+    obtain ⟨ht', hi, hw'⟩ := m.callGetTicket_stays hr hrec hy₀ ht hw hbetween d (by omega) y' hy'
+    have hn := hbetween (j + 1 + d) b (by omega) (by omega) hb
+    have hpost := hr.callGetTicket_kept hrec hy' hb hn hw' ht'
+    refine ⟨hpost, ?_, ?_⟩
+    · rw [show j + 1 + (d + 1) = j + 1 + d + 1 by omega,
+        m.keep (j + 1 + d) y' b.post t hy' (History.post_cut hb) ht' hpost, hi]
+    · rw [show j + 1 + (d + 1) = j + 1 + d + 1 by omega, hr.env_callWin hb hn]
+      exact hw'
+
+/-- **The projection with the call's get** (`Replay`): the call's match
+(`toCallWitnessMatch`), and the call's get's test and landing recorded as
+the call's actor's, at the records `toCallWitnessMatch` assigns, with the
+lifetime, amount and RMW `opening`, `openRecord` and `landing` give; the
+test and the call's next own step, its landing, one record, and an
+unlanded test's record landed after every later cut's modification: the
+test keeps the call's window (`Replay.getCheck_win`), so while the
+environment steps the token still names it (`OtherStepT.callWin`) and no
+environment block lands the ticket (`Replay.callGetTicket_kept`); the
+call's next own step lands it (`CallImage`'s first clause), with its
+record kept (`keep`). -/
+def TicketWitnessMatchGet.toCallWitnessMatchGet {C : Context} {h : History} {W : List Nat}
+    {s : RunState} {tr : List RunStep} {w : C11Witness} (m : TicketWitnessMatchGet C h w)
+    (hr : Replay C h W s tr) : CallWitnessMatchGet C h w where
+  toCallWitnessMatch := m.toTicketWitnessMatch.toCallWitnessMatch hr
+  getCheck j b t hb hl hm := by
+    obtain ⟨c, hc, htg, -⟩ := m.opening j b t hb hm
+    obtain ⟨c', hc', -, hn, -⟩ := m.openRecord (j + 1) b.post t (History.post_cut hb)
+      (Replay.opens_post hr.1 hb hm)
+    rw [hc] at hc'; cases hc'
+    refine ⟨c, ?_, m.getOpening j b t c hb hl hm hc, htg, hn⟩
+    show w.checks[m.toTicketWitnessMatch.recordOf j]? = some c
+    rw [m.toTicketWitnessMatch.recordOf_opens hb hm]; exact hc
+  getLand l b t hb hl hm := by
+    obtain ⟨c, p, hc, htg, hland, hsucc, -⟩ := m.landing l b t hb hm
+    obtain ⟨x, hx⟩ := History.cut_of_block hb
+    have hrep := hr.1.2.2 l x b hx hb
+    rw [hm] at hrep
+    obtain ⟨c', hc', -, hn, -⟩ := m.openRecord l x t hx hrep.1.1
+    rw [hc] at hc'; cases hc'
+    refine ⟨c, p, ?_, m.getLanding l b t c hb hl hm hc, htg, hn, hland, hsucc⟩
+    show w.checks[m.toTicketWitnessMatch.recordOf l]? = some c
+    rw [m.toTicketWitnessMatch.recordOf_lands hb hm]; exact hc
+  getPair j l bj bl hjl hbj hlj hbl hll hbetween := by
+    obtain ⟨t, x₀, l₀, hmt, hrec, -, hw⟩ := hr.getCheck_win hbj hlj
+    obtain ⟨x, st, hx, -, himg⟩ := hr.callImage hbl hll
+    obtain ⟨d, rfl⟩ : ∃ d, l = j + 1 + d := ⟨l - (j + 1), by omega⟩
+    obtain ⟨htx, hi, hwl⟩ := m.toTicketWitnessMatch.callGetTicket_stays hr hrec (History.post_cut hbj)
+      (Replay.opens_post hr.1 hbj hmt) hw hbetween d (Nat.le_refl _) x hx
+    have hg : t.ofCallGet (RunStep.last s (tr.take (j + 1 + d))) := ⟨x₀, l₀, hrec, hwl⟩
+    obtain ⟨u, hmu, hid⟩ := himg.1.2.1 t htx hg
+    have hrep := hr.1.2.2 _ x bl hx hbl
+    rw [hmu] at hrep
+    have hut := Snapshot.ticket_eq (hr.1.1 x (List.mem_of_getElem? hx)) htx hrep.1.1 hid
+    show m.toTicketWitnessMatch.recordOf (j + 1 + d) = m.toTicketWitnessMatch.recordOf j
+    rw [m.toTicketWitnessMatch.recordOf_lands hbl hmu, m.toTicketWitnessMatch.recordOf_opens hbj hmt,
+      hut, hi]
+  getExitOpen j b t c p mm hb hl hm hlast hc hland k x v hjk hx _ _ := by
+    obtain ⟨t', x₀, l₀, hmt, hrec, -, hw⟩ := hr.getCheck_win hb hl
+    rw [hm] at hmt; cases hmt
+    obtain ⟨d, rfl⟩ : ∃ d, k = j + 1 + d := ⟨k - (j + 1), by omega⟩
+    obtain ⟨htx, hi, -⟩ := m.toTicketWitnessMatch.callGetTicket_stays (l := j + 1 + d) hr hrec
+      (History.post_cut hb) (Replay.opens_post hr.1 hb hm) hw
+      (fun k' bk h1 _ h3 => hlast k' bk h1 h3) d (Nat.le_refl _) x hx
+    obtain ⟨c', hc', -, -, -, hlt⟩ := m.openRecord (j + 1 + d) x t hx htx
+    have hc0 : w.checks[m.toTicketWitnessMatch.recordOf j]? = some c := hc
+    rw [hi, ← m.toTicketWitnessMatch.recordOf_opens hb hm, hc0] at hc'
+    cases hc'
+    exact hlt p mm hland
+
+theorem TicketWitnessMatchGet.toCallWitnessMatchGet_base {C : Context} {h : History}
+    {W : List Nat} {s : RunState} {tr : List RunStep} {w : C11Witness}
+    (m : TicketWitnessMatchGet C h w) (hr : Replay C h W s tr) :
+    (m.toCallWitnessMatchGet hr).toCallWitnessMatch = m.toTicketWitnessMatch.toCallWitnessMatch hr :=
+  rfl
 
 end EpisodeReplay
 end LeanObjectModel

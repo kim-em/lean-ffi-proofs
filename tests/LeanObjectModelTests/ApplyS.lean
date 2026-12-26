@@ -240,7 +240,7 @@ def thf : Nat → Nat := fun _ => 0
 def tQ : Nat → Prop := fun _ => False
 
 def ts : RunState :=
-  ⟨⟨tV, trd, heldOf theldL, [], [], [], [], [], [], []⟩, heldOf tmineL, fun _ => False, fun _ => False⟩
+  ⟨⟨tV, trd, heldOf theldL, [], [], [], [], [], [], []⟩, heldOf tmineL, fun _ => False, fun _ => False, none⟩
 
 theorem twf : tV.WF A trd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -264,6 +264,7 @@ theorem tle (q : Nat) : ts.mine q + thf q ≤ ts.g.held q := by
     rw [xheldOf_keys (by decide) h]; exact Nat.zero_le _
 
 theorem tdisc : Discipline tQ thf ts where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv tV (heldOf theldL) [] [] from
     ⟨globalCount_of_check (l := tl) (by decide), fun _ h => by cases h⟩
   threadLocal := RunState.threadLocal_of_allShared tl
@@ -543,7 +544,7 @@ theorem relCheck_other {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} {t a
     (h1 : Layout.rcStickyDrop < o.1.rc) (h2 : o.1.rc < 0)
     (hheld : ∀ q, s.mine q + hf q + single a q + s.g.L.count (.incPending q) ≤ s.g.held q) :
     OtherStep A [] Q hf (fun _ => 0) (fun _ => 0) s
-      ⟨{ s.g with pend := [.release t a] }, s.mine, s.mineTok, s.hfTok⟩ := by
+      ⟨{ s.g with pend := [.release t a] }, s.mine, s.mineTok, s.hfTok, s.callWin⟩ := by
   have hst : PendStep A (fun _ => 0) (fun _ => 0) s.g { s.g with pend := [.release t a] } :=
     .relCheck ht (by simp [GState.releasers, hp, hdl, hm]) haD ho hcw h1 h2 rfl rfl rfl rfl rfl rfl rfl rfl rfl
       (by rw [hp])
@@ -553,6 +554,7 @@ theorem relCheck_other {Q : Nat → Prop} {hf : Nat → Nat} {s : RunState} {t a
     · exact h fun _ _ _ => rfl
   exact {
     step := .pending hst fun _ _ _ _ h => by simp [hp] at h
+    noCallLoan := fun op hl => by cases op <;> simp [PendingOp.callLent, hp] at hl ⊢
     notCall := RunState.notCall_of_nil hm hm fun q => by have := hheld q; omega
     notPending q := by
       have hph : GState.pendHeld { s.g with pend := [.release t a] } q = single a q := by
@@ -737,7 +739,7 @@ of `0x80` open), every state the call's drop of `0x80` can leave
 premise fails and the abort closes it. -/
 theorem cRecord {u' u : RunState} {t : ApplySnap}
     (hpost : ApplyPrimPost (.dec 0x80) ⟨{ u'.g with pend := [.release 1 0x80] }, u'.mine, u'.mineTok,
-      u'.hfTok⟩ t u) (hV : t.1 = tV₂') :
+      u'.hfTok, u'.callWin⟩ t u) (hV : t.1 = tV₂') :
     u.g.pend = [.release 1 0x80] ∧
       (¬ ∃ o, u.g.V.heap 0x80 = some o ∧ Layout.rcStuckSt < o.1.rc ∧ o.1.rc < -1) ∧
       PendStep A (fun _ => 0) (fun _ => 0) u.g { u.g with pend := [] } :=
@@ -857,12 +859,12 @@ theorem allocS (E : RuntimeEnv A) (hE : E.Fresh 0x100 32) :
 and its header stored, pending as the call's raw block (its token). -/
 def aS₁ : RunState :=
   ⟨⟨aV₁, ra₆, rheld, [], [], [], [(0x100, 32)], [], [], []⟩, rmine, fun b => b = (0x100, 32),
-    fun _ => False⟩
+    fun _ => False, none⟩
 
 /-- After the other thread's `mi_malloc` of `(0x200, 16)`. -/
 def aS₂ : RunState :=
   ⟨⟨aVg, ra₆, rheld, [], [], [], [(0x200, 16), (0x100, 32)], [], [], []⟩, rmine,
-    fun b => b = (0x100, 32), fun _ => False⟩
+    fun b => b = (0x100, 32), fun _ => False, none⟩
 
 /-- **The gap is another thread's step** (`AllocStep.otherStep`): from
 the state with the call's block pending and its header stored, the
@@ -903,8 +905,8 @@ held-for-frame tokens, whose own tokens are at most the call's block:
 the same step, the token sets kept. -/
 theorem aOther_at {u : RunState} (hg : u.g = aS₁.g) (hm : u.mine = aS₁.mine)
     (ht : ∀ b, u.mineTok b → b = (0x100, 32)) (hh : u.hfTok = aS₁.hfTok) :
-    OtherStep A [] rQ rhf (fun _ => 0) (fun _ => 0) u ⟨aS₂.g, u.mine, u.mineTok, u.hfTok⟩ := by
-  obtain ⟨g, m, t, h⟩ := u
+    OtherStep A [] rQ rhf (fun _ => 0) (fun _ => 0) u ⟨aS₂.g, u.mine, u.mineTok, u.hfTok, u.callWin⟩ := by
+  obtain ⟨g, m, t, h, cw⟩ := u
   simp only at hg hm hh ht ⊢
   subst hg hm hh
   have ho : fV.heap 0x40 = some (rHdr, .closure 0x1000 2 []) := rfl
@@ -923,7 +925,7 @@ theorem aOther_at {u : RunState} (hg : u.g = aS₁.g) (hm : u.mine = aS₁.mine)
     · subst e; decide
     · show heldOf [(0x40, 1)] q + heldOf [(0x40, 1)] q ≤ heldOf [(0x40, 3)] q
       rw [heldOf_one 1 e, heldOf_one 3 e] <;> omega
-  refine hal.otherStep (s := ⟨aS₁.g, aS₁.mine, t, aS₁.hfTok⟩) (s' := ⟨aS₂.g, aS₁.mine, t, aS₁.hfTok⟩)
+  refine hal.otherStep (s := ⟨aS₁.g, aS₁.mine, t, aS₁.hfTok, cw⟩) (s' := ⟨aS₂.g, aS₁.mine, t, aS₁.hfTok, cw⟩)
     fdisc.inv (GState.not_byteChanged rfl) (fun q => ?_) (fun q => ?_) rfl rfl rfl
     (fun b hb' => ?_) rfl (fun _ h => absurd h (GState.not_reserved_nil rfl _))
     (fun _ h => absurd h (GState.not_reserved_nil rfl _)) (.of_nil rfl fun _ _ => rfl)
@@ -1151,7 +1153,7 @@ def kheldL : List (Nat × Nat) := [(0x80, 2)]
 def kmineL : List (Nat × Nat) := [(0x80, 1)]
 
 def ks : RunState :=
-  ⟨⟨kV, krd, heldOf kheldL, [], [], [], [], [], [], []⟩, heldOf kmineL, fun _ => False, fun _ => False⟩
+  ⟨⟨kV, krd, heldOf kheldL, [], [], [], [], [], [], []⟩, heldOf kmineL, fun _ => False, fun _ => False, none⟩
 
 theorem kwf : kV.WF A krd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -1175,6 +1177,7 @@ theorem kle (q : Nat) : ks.mine q + thf q ≤ ks.g.held q := by
     rw [xheldOf_keys (by decide) h]; exact Nat.zero_le _
 
 theorem kdisc : Discipline tQ thf ks where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv kV (heldOf kheldL) [] [] from
     ⟨globalCount_of_check (l := kl) (by decide), fun _ h => by cases h⟩
   threadLocal := RunState.threadLocal_of_allShared kl
@@ -1478,7 +1481,7 @@ def dmineL : List (Nat × Nat) := [(0x80, 1)]
 def dhf : Nat → Nat := heldOf [(0x40, 1)]
 
 def ds : RunState :=
-  ⟨⟨dV, drd, heldOf dheldL, [], [], [], [], [], [], []⟩, heldOf dmineL, fun _ => False, fun _ => False⟩
+  ⟨⟨dV, drd, heldOf dheldL, [], [], [], [], [], [], []⟩, heldOf dmineL, fun _ => False, fun _ => False, none⟩
 
 theorem dwf : dV.WF A drd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -1502,6 +1505,7 @@ theorem dle (q : Nat) : ds.mine q + dhf q ≤ ds.g.held q := by
     rw [xheldOf_keys (by decide) h, xheldOf_keys (by decide) h]; exact Nat.zero_le _
 
 theorem ddisc : Discipline rQ dhf ds where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv dV (heldOf dheldL) [] [] from
     ⟨globalCount_of_check (l := dl) (by decide), fun _ h => by cases h⟩
   threadLocal := RunState.threadLocal_of_allShared dl

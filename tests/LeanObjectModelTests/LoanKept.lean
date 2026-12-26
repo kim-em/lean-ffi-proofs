@@ -67,11 +67,11 @@ def V₂ : AllocView := { V₁ with heap := V₁.heap.set 0x100 (X [0x40]) }
 
 def g₀ : GState := ⟨V₀, readerOf l₀, heldOf hl₀, [], [], [], [], [], [], []⟩
 
-def s₀ : RunState := ⟨g₀, heldOf [(0x40, 1), (0x100, 1)], fun _ => False, fun _ => False⟩
+def s₀ : RunState := ⟨g₀, heldOf [(0x40, 1), (0x100, 1)], fun _ => False, fun _ => False, none⟩
 def s₁ : RunState := ⟨{ g₀ with V := V₁, rd := readerOf l₁ }, heldOf [(0x40, 1), (0x100, 1)],
-  fun _ => False, fun _ => False⟩
+  fun _ => False, fun _ => False, none⟩
 def s₂ : RunState := ⟨{ g₀ with V := V₂, rd := readerOf l₂, held := heldOf hl₂ },
-  heldOf [(0x100, 1)], fun _ => False, fun _ => False⟩
+  heldOf [(0x100, 1)], fun _ => False, fun _ => False, none⟩
 
 /-! ## What the threads reach -/
 
@@ -157,6 +157,7 @@ theorem mine_le (q : Nat) : s₀.mine q + hf q ≤ heldOf hl₀ q := by
   simp [s₀, hf, heldOf, List.lookup, beq_false_of_ne e1, beq_false_of_ne e2]
 
 theorem discipline₀ : Discipline Q hf s₀ where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := inv₀
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => mine_le q
   committed := RunState.committed_of_nil rfl fun q => mine_le q
@@ -248,7 +249,7 @@ theorem step₁ {Ψ : RetPolicy} : OtherStep A Ψ Q hf (fun _ => 0) (fun _ => 0)
     (fun _ h => by rcases h with h | h <;> exact h.elim), fun _ _ _ _ hne => absurd rfl hne,
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl,
-    .inl rfl, GState.PendKept.of_nil rfl⟩
+    .inl rfl, GState.PendKept.of_nil rfl, fun _ _ => rfl⟩
   · show 0 + s₀.mine q + hf q ≤ heldOf hl₀ q; have := mine_le q; omega
   · show 0 + s₀.mine q + hf q ≤ heldOf hl₀ q; have := mine_le q; omega
   · rcases hx with hx | hx
@@ -375,7 +376,7 @@ theorem callee_box_stops : ∃ (pre tail : List RunStep) (st : RunStep), tr = pr
 /-! ## The caller -/
 
 /-- The caller: both box references and the array's, no frame of its own. -/
-def σ : RunState := ⟨g₀, heldOf [(0x40, 2), (0x100, 1)], fun _ => False, fun _ => False⟩
+def σ : RunState := ⟨g₀, heldOf [(0x40, 2), (0x100, 1)], fun _ => False, fun _ => False, none⟩
 
 /-- What it passes: one box reference and the array's. -/
 def a : Nat → Nat := heldOf [(0x40, 1), (0x100, 1)]
@@ -391,7 +392,7 @@ theorem ha (q : Nat) : a q ≤ σ.mine q := by
 
 /-- The callee's entry is `s₀`, -/
 theorem callee_eq : σ.callee a = s₀ := by
-  simp only [RunState.callee, σ, s₀, a, RunState.mk.injEq, true_and]
+  simp only [RunState.callee, σ, s₀, a, RunState.mk.injEq, true_and, and_true]
   funext b; simp
 
 /-- and its frame the kept box reference. -/
@@ -412,6 +413,7 @@ theorem σ_mine_le (q : Nat) : σ.mine q + hf₀ q ≤ heldOf hl₀ q := by
   simp [σ, hf₀, heldOf, List.lookup, beq_false_of_ne e1, beq_false_of_ne e2]
 
 theorem disciplineσ : Discipline Q hf₀ σ where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := inv₀
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => σ_mine_le q
   committed := RunState.committed_of_nil rfl fun q => σ_mine_le q

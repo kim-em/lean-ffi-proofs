@@ -72,7 +72,7 @@ def rk : Marking :=
     done := [], parked := heldOf [(0x100, 1)] }
 
 def sn (rd : ByteReader) : RunState := ⟨⟨V, rd, heldOf hl, [], [], [], [], [], [rk], []⟩, fun _ => 0,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, none⟩
 
 theorem inv : GlobalInv V (heldOf hl) [] [] :=
   ⟨globalCount_of_check (by decide), fun _ h => by cases h⟩
@@ -143,6 +143,7 @@ theorem other_reach {rd : ByteReader} {z : Nat} (h : OtherAccessible (fun _ => 0
 one (the call holds nothing), reached by no reference the other threads
 use (its one reference is parked) and by no deletion; nothing is marked. -/
 theorem discipline (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) (sn rd) where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := inv
   markHeld_le q := by
     rw [markHeld_eq rfl]; have := held_le q
@@ -329,7 +330,7 @@ theorem covered_not_kept {rd : ByteReader} (hV : V.WF A rd) :
   obtain ⟨L', hE⟩ := (dropPrim hV).envPrim inv
   have hmv := (drop rd).rcMove
   let s' : RunState := ⟨⟨V', rd, fun q => heldOf hl q + 0 - single 0x200 q, L', [], [], [], [], [rk], []⟩,
-    fun _ => 0, fun _ => False, fun _ => False⟩
+    fun _ => 0, fun _ => False, fun _ => False, none⟩
   have hmk : s'.g.marks = [rk] := rfl
   have hcons : ∀ q, single 0x200 q + 0 + 0 + s'.g.markHeld q ≤ (sn rd).g.held q := fun q => by
     rw [markHeld_eq hmk]; have := held_le q
@@ -343,7 +344,7 @@ theorem covered_not_kept {rd : ByteReader} (hV : V.WF A rd) :
       hE.staleRule, fun z hz hch => ?_, fun z hz' hz => absurd hz' (by
         intro h'; exact hz (by obtain ⟨r, hr, hzr⟩ := h'; exact ⟨r, hr, hzr⟩)),
       fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl,
-      GState.PendKept.of_nil rfl⟩
+      GState.PendKept.of_nil rfl, fun _ _ => rfl⟩
     · rw [GState.pendHeld_nil rfl]
       exact Nat.le_trans (by
         have := hcons q

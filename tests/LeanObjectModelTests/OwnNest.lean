@@ -90,7 +90,7 @@ def caller : Nat → Nat := heldOf [(0x100, 1), (0x300, 1)]
 
 def Q : Nat → Prop := fun q => q = 0x300 ∨ q = 0x380
 
-def s : RunState := ⟨⟨V, rd, held, [], [], [], [], [], [], []⟩, mine, fun _ => False, fun _ => False⟩
+def s : RunState := ⟨⟨V, rd, held, [], [], [], [], [], [], []⟩, mine, fun _ => False, fun _ => False, none⟩
 
 theorem wf : V.WF A rd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -145,6 +145,7 @@ theorem not_reach_C {roots : Nat → Prop} (hr : ¬ roots 0x380) :
     rw [key _ (mem_of_lookup hy)] at hlt; exact absurd hlt (by simp)
 
 theorem disc : Discipline Q caller s where
+  noCallLoan _ h := by cases h
   inv := show GlobalInv V held [] [] from
     ⟨globalCount_of_check (l := l) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl <| cases4 (P := fun q => s.mine q + caller q ≤ s.g.held q) (by decide) (by decide)

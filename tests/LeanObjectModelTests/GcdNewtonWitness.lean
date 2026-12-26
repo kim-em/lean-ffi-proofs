@@ -336,6 +336,7 @@ theorem tl : s₀.ThreadLocal hf := RunState.threadLocal_of_ofList l₀
 /-- **The discipline at the entry**: both operands persistent, reached by
 the caller's references; the pair's raw block the call's token. -/
 theorem disc₀ : Discipline Q hf s₀ where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv V₀ (heldOf [(ya, 1), (xa, 1)]) [] [] from
     ⟨globalCount_of_check (l := l₀) (hl := [(ya, 1), (xa, 1)]) (by decide +kernel),
       fun _ h => by cases h⟩
@@ -370,7 +371,7 @@ theorem disc₀ : Discipline Q hf s₀ where
   callMark := (GState.callIdle_nil rfl).callMark
   callOne := (GState.callIdle_nil rfl).callOne
 
-theorem disc : DisciplineS Q (fun _ => False) hf [] s₀ := DisciplineS.iff_nil.mpr disc₀
+theorem disc : DisciplineS Q (fun _ => False) hf [] s₀ := (DisciplineS.iff_nil rfl).mpr disc₀
 
 /-! ## The trace's states, through the division
 

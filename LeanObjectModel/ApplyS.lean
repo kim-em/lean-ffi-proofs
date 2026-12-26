@@ -259,37 +259,37 @@ asks: what was the call's or no one's, among the new lists. -/
 def ApplyPrimPost : ApplyPrim → RunState → ApplySnap → RunState → Prop
   | .dec w, e, t, u => ∃ L₂, DropSkips e.g.V.heap t.1.heap w L₂ ∧
       u = ⟨⟨t.1, t.2, fun q => e.g.held q - single w q, e.g.L ++ L₂, e.g.D, e.g.dels, e.g.raw,
-        e.g.resv, e.g.marks, e.g.pend⟩, fun q => e.mine q - single w q, e.mineTok, e.hfTok⟩
+        e.g.resv, e.g.marks, e.g.pend⟩, fun q => e.mine q - single w q, e.mineTok, e.hfTok, e.callWin⟩
   | .inc w, e, t, u =>
       u = ⟨⟨t.1, t.2, fun q => e.g.held q + single w q, e.g.L ++ incEachList e.g.V.heap [w], e.g.D,
         e.g.dels, e.g.raw, e.g.resv, e.g.marks, e.g.pend⟩, fun q => e.mine q + single w q, e.mineTok,
-        e.hfTok⟩
+        e.hfTok, e.callWin⟩
   | .free f, e, t, u => ∃ o, e.g.V.heap f = some o ∧
       u = ⟨⟨t.1, t.2, fun q => e.g.held q + o.2.refs.count q - single f q, e.g.L, e.g.D, e.g.dels,
         e.g.raw, e.g.resv, e.g.marks, e.g.pend⟩, fun q => e.mine q + o.2.refs.count q - single f q,
-        e.mineTok, e.hfTok⟩
+        e.mineTok, e.hfTok, e.callWin⟩
   | .retire f n, e, t, u => ∃ o, e.g.V.heap f = some o ∧
       u = ⟨⟨t.1, t.2, fun q => e.g.held q + o.2.refs.count q - single f q, e.g.L, e.g.D, e.g.dels,
         (f, n) :: e.g.raw, e.g.resv, e.g.marks, e.g.pend⟩, fun q => e.mine q + o.2.refs.count q - single f q,
-        fun b => (e.mineTok b ∨ b ∉ e.g.raw ++ e.g.resv) ∧ b ∈ (f, n) :: e.g.raw ++ e.g.resv, e.hfTok⟩
+        fun b => (e.mineTok b ∨ b ∉ e.g.raw ++ e.g.resv) ∧ b ∈ (f, n) :: e.g.raw ++ e.g.resv, e.hfTok, e.callWin⟩
   | .freeRetired f n _, e, t, u =>
       u = ⟨⟨t.1, t.2, e.g.held, e.g.L, e.g.D, e.g.dels, e.g.raw.erase (f, n), e.g.resv.erase (f, n),
         e.g.marks, e.g.pend⟩, e.mine,
         fun b => (e.mineTok b ∨ b ∉ e.g.raw ++ e.g.resv) ∧
-          b ∈ e.g.raw.erase (f, n) ++ e.g.resv.erase (f, n), e.hfTok⟩
+          b ∈ e.g.raw.erase (f, n) ++ e.g.resv.erase (f, n), e.hfTok, e.callWin⟩
   | .alloc r n, e, t, u =>
       u = ⟨⟨t.1, t.2, e.g.held, e.g.L, e.g.D, e.g.dels, (r, n) :: e.g.raw, e.g.resv, e.g.marks,
         e.g.pend⟩, e.mine,
-        fun b => (e.mineTok b ∨ b ∉ e.g.raw ++ e.g.resv) ∧ b ∈ (r, n) :: e.g.raw ++ e.g.resv, e.hfTok⟩
+        fun b => (e.mineTok b ∨ b ∉ e.g.raw ++ e.g.resv) ∧ b ∈ (r, n) :: e.g.raw ++ e.g.resv, e.hfTok, e.callWin⟩
   | .store _ _ _ _, e, t, u =>
       u = ⟨{ e.g with V := t.1, rd := t.2 }, e.mine,
-        fun b => (e.mineTok b ∨ b ∉ e.g.raw ++ e.g.resv) ∧ b ∈ e.g.raw ++ e.g.resv, e.hfTok⟩
+        fun b => (e.mineTok b ∨ b ∉ e.g.raw ++ e.g.resv) ∧ b ∈ e.g.raw ++ e.g.resv, e.hfTok, e.callWin⟩
   | .adopt r o, e, t, u =>
       u = ⟨⟨t.1, t.2, fun q => e.g.held q + single r q - o.2.refs.count q, e.g.L, e.g.D, e.g.dels,
         e.g.raw.erase (r, o.extent), e.g.resv, e.g.marks, e.g.pend⟩,
         fun q => e.mine q + single r q - o.2.refs.count q,
         fun b => (e.mineTok b ∨ b ∉ e.g.raw ++ e.g.resv) ∧ b ∈ e.g.raw.erase (r, o.extent) ++ e.g.resv,
-        e.hfTok⟩
+        e.hfTok, e.callWin⟩
 
 /-- **An operation's domain** (trusted: docs/TRUST.md), what it asks
 that neither the discipline nor the layout gives, at the caller's state

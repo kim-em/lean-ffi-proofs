@@ -82,7 +82,7 @@ def V : AllocView := ⟨.ofList l, [], [(0x40, 24), (0x80, 24), (0x200, 16)]⟩
 
 def rd : ByteReader := readerOf l
 
-def s : RunState := ⟨⟨V, rd, held, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+def s : RunState := ⟨⟨V, rd, held, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem wf : V.WF A rd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -109,6 +109,7 @@ theorem not_reach_P {roots : Nat → Prop} (hr : ¬ roots 0x200) :
     rw [key _ (mem_of_lookup hy)] at hlt; exact absurd hlt (by simp)
 
 theorem disc : Discipline Q held s where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv V held [] [] from
     ⟨globalCount_of_check (l := l) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
@@ -311,7 +312,7 @@ def eV : AllocView := ⟨.ofList el, [], [(0x40, 24), (0x80, 24), (0x200, 16), (
 
 def erd : ByteReader := readerOf el
 
-def es : RunState := ⟨⟨eV, erd, eheld, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+def es : RunState := ⟨⟨eV, erd, eheld, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem ewf : eV.WF A erd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -353,6 +354,7 @@ theorem e_not_reach {roots : Nat → Prop} {a : Nat} (ha : a = 0x200 ∨ a = 0x3
   · exact nR
 
 theorem edisc : Discipline eQ eheld es where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv eV eheld [] [] from
     ⟨globalCount_of_check (l := el) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
@@ -513,7 +515,7 @@ def kV : AllocView := ⟨.ofList kl, [], [(0x40, 24), (0x80, 32), (0x100, 8), (0
 
 def krd : ByteReader := readerOf kl
 
-def ks : RunState := ⟨⟨kV, krd, held, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+def ks : RunState := ⟨⟨kV, krd, held, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem kwf : kV.WF A krd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -539,6 +541,7 @@ theorem k_not_reach_P {roots : Nat → Prop} (hr : ¬ roots 0x200) :
     rw [key _ (mem_of_lookup hy)] at hlt; exact absurd hlt (by simp)
 
 theorem kdisc : Discipline Q held ks where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv kV held [] [] from
     ⟨globalCount_of_check (l := kl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
@@ -731,7 +734,7 @@ def mV : AllocView := ⟨.ofList ml, [], [(0x40, 24), (0x80, 32), (0x200, 16)]�
 
 def mrd : ByteReader := readerOf ml
 
-def ms : RunState := ⟨⟨mV, mrd, held, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+def ms : RunState := ⟨⟨mV, mrd, held, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem mwf : mV.WF A mrd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -757,6 +760,7 @@ theorem m_not_reach_P {roots : Nat → Prop} (hr : ¬ roots 0x200) :
     rw [key _ (mem_of_lookup hy)] at hlt; exact absurd hlt (by simp)
 
 theorem mdisc : Discipline Q held ms where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv mV held [] [] from
     ⟨globalCount_of_check (l := ml) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
@@ -1236,7 +1240,7 @@ def dV : AllocView := ⟨.ofList dl, [], [(0x40, 24), (0x80, 40), (0x100, 8), (0
 
 def drd : ByteReader := readerOf dl
 
-def ds : RunState := ⟨⟨dV, drd, held, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+def ds : RunState := ⟨⟨dV, drd, held, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem dwf : dV.WF A drd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -1262,6 +1266,7 @@ theorem d_not_reach_P {roots : Nat → Prop} (hr : ¬ roots 0x200) :
     rw [key _ (mem_of_lookup hy)] at hlt; exact absurd hlt (by simp)
 
 theorem ddisc : Discipline Q held ds where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv dV held [] [] from
     ⟨globalCount_of_check (l := dl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by

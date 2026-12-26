@@ -435,6 +435,51 @@ theorem GlobalCount.not_exhausts (h : GlobalCount H held L D)
     unfold acquiring at hl
     split at hm <;> split at hle <;> omega
 
+/-- **A funded owning chain is not what a drop can exhaust**
+(`GlobalCount.not_exhausts` along the chain): off the deletion list, its
+first object held beyond the drop's own reference (when it is the dropped
+object) and its pending acquisitions, each next one with an owning edge,
+undiscounted by the ledger, from the one before, held at least as far.
+Heap and ledger alone: the discipline's lenders
+(`DisciplineP.lender_not_exhausts`), the call's own loan
+(`DisciplineS.callChain_not_exhausts`), and any freed set contained in
+`DropExhausts` at its start use it. -/
+theorem GlobalCount.chain_not_exhausts (h : GlobalCount H held L D)
+    (hpend : ∀ r a, 0 < L.count (.edgeInc r a) → ∃ o, H r = some o ∧
+      L.count (.stale r a) + L.count (.edgeInc r a) ≤ o.2.refs.count a)
+    {a : Nat}
+    (hno : ∀ y, DropExhausts H a y → ∀ c, L.count (.stale y c) = 0 ∧ L.count (.edgeInc y c) = 0)
+    (hund : ∀ y, DropExhausts H a y → L.count (.skippedInc y) = 0 ∧ resetDown L y = 0)
+    {nodes : List Nat} (hD : ∀ y ∈ nodes, y ∉ D)
+    (hedge : ∀ k (hk : k + 1 < nodes.length), ∃ o, H nodes[k] = some o ∧
+      L.count (.stale nodes[k] nodes[k + 1]) + L.count (.edgeInc nodes[k] nodes[k + 1]) <
+        o.2.refs.count nodes[k + 1])
+    (hroot : ∀ h0 : 0 < nodes.length,
+      (if nodes[0] = a then 1 else 0) + L.count (.incPending nodes[0]) < held nodes[0])
+    (hrest : ∀ y ∈ nodes.tail, (if y = a then 1 else 0) + L.count (.incPending y) ≤ held y) :
+    ∀ y ∈ nodes, ¬ DropExhausts H a y := by
+  intro y hy
+  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hy
+  clear hy
+  induction i with
+  | zero =>
+    intro hE
+    obtain ⟨h1, h2⟩ := hund _ hE
+    have hr := hroot hi
+    refine h.not_exhausts hpend (hD _ (List.getElem_mem hi)) (fun y hy => hno y hy _)
+      (Nat.zero_le 1) (fun e => absurd e (by omega)) ?_ hE
+    rw [h1, h2]; omega
+  | succ k ih =>
+    intro hE
+    obtain ⟨h1, h2⟩ := hund _ hE
+    have hnot := ih (by omega)
+    obtain ⟨o, ho, hlt⟩ := hedge k hi
+    have hr := hrest _ (List.mem_iff_getElem.mpr
+      ⟨k, by rw [List.length_tail]; omega, by rw [List.getElem_tail]⟩)
+    refine h.not_exhausts hpend (hD _ (List.getElem_mem hi)) (fun y hy => hno y hy _)
+      (Nat.le_refl 1) (fun _ => ⟨nodes[k], o, hnot, ho, hlt⟩) ?_ hE
+    rw [h1, h2]; omega
+
 end Counts
 
 /-! ## The call's protection -/

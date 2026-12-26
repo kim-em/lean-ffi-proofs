@@ -643,6 +643,9 @@ theorem env0 {rd : ByteReader} (hV : V0.WF A rd) {cw : Nat → Prop} :
   callChecks _ := rfl
   callWriters _ _ := rfl
   checkAccess _ _ h := absurd h (Nat.lt_irrefl _)
+  callWin := rfl
+  callWinRec _ _ _ _ := rfl
+  noCallLoan _ _ := rfl
 
 /-- The call's passed test of the box at `-2`. -/
 theorem check1 (rd : ByteReader) : PendStepX A (fun _ => 0) (fun _ => 0) (G1 rd) (G2 rd) :=
@@ -653,7 +656,7 @@ theorem check1 (rd : ByteReader) : PendStepX A (fun _ => 0) (fun _ => 0) (G1 rd)
 theorem own_check1 (rd : ByteReader) {cw : Nat → Prop} [DecidablePred cw] :
     OwnStepS A [] Q Q 0 cw hf (fun _ => 0) (fun _ => 0) (r (G1 rd) m₀) (r (G2 rd) m₀) :=
   .check (check1 rd) rfl (.inl ⟨fun _ hw _ => by simp [GState.writers, r, G1] at hw,
-    .root (.inl (by simp [r, m₀, heldOf]))⟩) rfl rfl rfl (GState.callIdle_nil rfl)
+    .root (.inl (by simp [r, m₀, heldOf]))⟩) rfl rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 theorem inc2 (rd : ByteReader) : IncRefN 0x40 1 (G2 rd).V (G2 rd).rd (.ok ((G2a rd).V, (G2a rd).rd)) :=
   ⟨RelySteps.box (-2), rfl, by
@@ -820,11 +823,11 @@ theorem cascade_replay {rd : ByteReader} (hV : V0.WF A rd) : Replay C histR [] (
   · cases hx; cases hb; cases hst
     exact ⟨rfl, env0 hV, trivial⟩
   · cases hx; cases hb; cases hst
-    refine ⟨rfl, fun t ht _ => absurd ht List.not_mem_nil, rfl,
+    refine ⟨rfl, ⟨fun t ht _ => absurd ht List.not_mem_nil, fun _ _ h => (Ticket.not_ofCallGet rfl h).elim, WinGet.of_none rfl rfl⟩, rfl,
       fun ⟨_, hw, _⟩ => by simp [trR, RunStep.last, r, G1, GState.writers] at hw,
       by decide, rfl, check1 rd, own_check1 rd⟩
   · cases hx; cases hb; cases hst
-    refine ⟨rfl, fun t ht _ => ⟨t0, rfl, ?_⟩, rfl,
+    refine ⟨rfl, ⟨fun t ht _ => ⟨t0, rfl, ?_⟩, fun _ _ h => (Ticket.not_ofCallGet rfl h).elim, WinGet.of_none rfl rfl⟩, rfl,
       fun ⟨_, hw, _⟩ => by
         simp [trR, RunStep.last, r, G2, G1, GState.writers, PendingOp.writer?] at hw, rfl, rfl, rfl,
       GState.callIdle_nil rfl, raw2 rd, rfl, access (G2 rd), rfl⟩

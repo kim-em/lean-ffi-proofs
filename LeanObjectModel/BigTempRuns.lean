@@ -107,7 +107,7 @@ theorem SharedBig.tempRun {E : RuntimeEnv A} {s₀ s : RunState} {S₀ S : List 
       (Q r → ∀ o, s.g.V.heap r = some o → o.1.rc ≤ 0)) :
     ∃ L', TempRun A Ψ Q hf a s₀ S₀ n₀ log S n
       ⟨⟨V', rd', fun q => s.g.held q + single r q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
-        fun q => s.mine q + single r q, s.mineTok, s.hfTok⟩ := by
+        fun q => s.mine q + single r q, s.mineTok, s.hfTok, s.callWin⟩ := by
   obtain ⟨L', hrun⟩ := SharedBig.ownRun (Q := fun x => Q x ∨ x ∈ S) (hf := hf)
     (env := OtherStep A Ψ Q hf) s h hinv hidle
     ⟨hr.1, hr.2.1, hr.2.2.1, hr.2.2.2.1, fun hq => hq.elim hr.2.2.2.2 fun hm => absurd hm hrS⟩
@@ -131,7 +131,7 @@ theorem BigResult.tempRun {E : RuntimeEnv A} {small : Prop} [Decidable small] {w
       (small → r = w ∧ p = fun _ => 0) ∧ (¬ small → p = single r) ∧
       TempRun A Ψ Q hf a s₀ S₀ n₀ log S n
         ⟨⟨V', rd', fun q => s.g.held q + p q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
-          fun q => s.mine q + p q, mt, s.hfTok⟩ := by
+          fun q => s.mine q + p q, mt, s.hfTok, s.callWin⟩ := by
   obtain ⟨p, L', mt, h1, h2, -, -, hrun⟩ :=
     BigResult.ownRun (Q := fun x => Q x ∨ x ∈ S) (hf := hf) (env := OtherStep A Ψ Q hf) s h hE
       hinv hidle ht hext fun hb => let hr := hsh hb
@@ -169,7 +169,7 @@ theorem BigResult.tempBoundary {E : RuntimeEnv A} {small : Prop} [Decidable smal
     ∃ (p : Nat → Nat) (L' : List InFlight) (mt : Nat × Nat → Prop),
       (small → r = w ∧ p = fun _ => 0) ∧ (¬ small → p = single r) ∧
       let s₁ : RunState := ⟨⟨V', rd', fun q => s.g.held q + p q, L', s.g.D, s.g.dels, s.g.raw, s.g.resv, s.g.marks, s.g.pend⟩,
-        fun q => s.mine q + p q, mt, s.hfTok⟩
+        fun q => s.mine q + p q, mt, s.hfTok, s.callWin⟩
       TempRun A Ψ Q hf a s₀ [] 0 l₁ S n s₁ ∧
       ∀ (s₂ : RunState) (S₂ : List Nat) (n₂ : Nat) (l₂ : List (Bool × Int)),
         TempRun A Ψ Q hf a s₁ S n l₂ S₂ n₂ s₂ →

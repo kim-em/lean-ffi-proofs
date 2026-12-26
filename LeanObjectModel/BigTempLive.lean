@@ -591,7 +591,7 @@ theorem RunState.tempLiveProject {a : Nat} (s : RunState) {L₀ T : List InFligh
       List.replicate (T.count (.skippedDrop a) - j) (InFlight.skippedDrop a)
     let e := fun c => if c = a then m else 0
     let s' : RunState := ⟨{ s.g with held := fun c => s.g.held c - e c, L := L₀ ++ R },
-      fun c => s.mine c - e c, s.mineTok, s.hfTok⟩
+      fun c => s.mine c - e c, s.mineTok, s.hfTok, s.callWin⟩
     (s.g.Inv ↔ s'.g.Inv) ∧
     (∀ x q, x + s.mine q ≤ s.g.held q ↔ x + s'.mine q ≤ s'.g.held q) ∧
     (∀ c, c ≠ a → (StaleOnly s.g.L c ↔ StaleOnly s'.g.L c)) ∧

@@ -85,7 +85,7 @@ open LeanObjectModelTests.CheckedLand (u₀ u₂ land_u land_e)
 private abbrev A : AddrProfile := .aarch64_va48
 
 /-- A state with the call holding `m`. -/
-def r (g : GState) (m : Nat → Nat) : RunState := ⟨g, m, fun _ => False, fun _ => False⟩
+def r (g : GState) (m : Nat → Nat) : RunState := ⟨g, m, fun _ => False, fun _ => False, none⟩
 
 /-- The call's one reference to the box. -/
 def m₀ : Nat → Nat := heldOf [(0x40, 1)]
@@ -114,10 +114,10 @@ theorem check_u : PendStepX A (fun _ => 0) (fun _ => 0) uP u₀ :=
 
 theorem own_check_u : OwnStepS A [] Q Q 0 (fun _ => False) hf (fun _ => 0) (fun _ => 0) (r uP m₀) (r u₀ m₀) :=
   .check check_u rfl (.inl ⟨fun _ _ h => h, .root (.inl (by simp [r, m₀, heldOf]))⟩) rfl rfl rfl
-    (GState.callIdle_nil rfl)
+    (GState.callIdle_nil rfl) rfl rfl
 
 theorem own_land_u : OwnStepS A [] Q Q 0 (fun _ => False) hf (fun _ => 0) pInc (r u₀ m₀) (r u₂ m₁) :=
-  .land land_u rfl rfl (access u₀) rfl rfl rfl (GState.callIdle_nil rfl)
+  .land land_u rfl rfl (access u₀) rfl rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 /-- **The split retain as a labelled run**: the test, then the landing,
 one written retain logged. -/
@@ -136,7 +136,7 @@ the freeze between test and add is not shown here; `run_race` shows it):
 from the open retain, one `incLand` step, logged as a write. -/
 theorem run_e : TempRunS A [] Q Q Q 0 hf 0x40 (r e₀ m₀) [] 0 true
     [⟨true, fun _ => 0, pInc, r e₂ m₁⟩] [.inc false] [] 1 false (r e₂ m₁) :=
-  .incLand .done (.land land_e rfl rfl (access e₀) rfl rfl rfl (GState.callIdle_nil rfl)) land_e
+  .incLand .done (.land land_e rfl rfl (access e₀) rfl rfl rfl (GState.callIdle_nil rfl) rfl rfl) land_e
     (fun _ => rfl) pInc_single
 
 /-- The landing writes the skip back: no entry recorded, as logged. -/
@@ -318,6 +318,9 @@ whose field is fixed (`OtherStepT.checkAccess`). -/
 theorem envC1 {cw : Nat → Prop} :
     OtherStepT A [] Q Q 0 cw hf (fun _ => 0) (fun _ => 0) (r Rm m₀) (r R0 m₀) where
   step := .pending checkT1 fun x w b l h => (h (by simp [r, R0, Rm])).elim
+  callWin := rfl
+  callWinRec _ h := by simp [r] at h
+  noCallLoan := fun op hl => by cases op with | refGet x y b l => (cases l <;> simp [PendingOp.callLent] at hl; simp [r, R0, Rm]) | _ => simp [PendingOp.callLent] at hl
   notCall := RunState.notCall_of_nil rfl rfl fun q => by
     show 0 + m₀ q + 0 ≤ heldOf [(0x40, 1)] q; simp [m₀]
   notPending q := by
@@ -375,6 +378,9 @@ produces is its own. -/
 theorem envT1 {cw : Nat → Prop} :
     OtherStepT A [] Q Q 0 cw hf (fun _ => 0) pInc (r R1 m₀) (r R2 m₀) where
   step := .land landT1
+  callWin := rfl
+  callWinRec _ h := by simp [r] at h
+  noCallLoan := fun op hl => by cases op with | refGet x y b l => (cases l <;> simp [PendingOp.callLent] at hl; simp [r, R1, R2]) | _ => simp [PendingOp.callLent] at hl
   notCall := RunState.notCall_of_nil rfl rfl fun q => by
     show 0 + m₀ q + 0 ≤ heldOf [(0x40, 1)] q; simp [m₀]
   notPending q := by
@@ -425,11 +431,11 @@ theorem envT1 {cw : Nat → Prop} :
 theorem own_checkR {cw : Nat → Prop} [DecidablePred cw] :
     OwnStepS A [] Q Q 0 cw hf (fun _ => 0) (fun _ => 0) (r R0 m₀) (r R1 m₀) :=
   .check checkR rfl (.inl ⟨fun _ hw _ => by simp [GState.writers, r, R0, Rm, PendingOp.writer?] at hw,
-    .root (.inl (by simp [r, m₀, heldOf]))⟩) rfl rfl rfl (GState.callIdle_nil rfl)
+    .root (.inl (by simp [r, m₀, heldOf]))⟩) rfl rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 theorem own_landR {cw : Nat → Prop} [DecidablePred cw] :
     OwnStepS A [] Q Q 0 cw hf (fun _ => 0) pInc (r R2 m₀) (r R3 m₁) :=
-  .land landR rfl rfl (access R2) rfl rfl rfl (GState.callIdle_nil rfl)
+  .land landR rfl rfl (access R2) rfl rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 /-- **The race as a labelled run**, from no record in flight
 (`race_start`): thread 1's test and the call's at `LEAN_RC_STICKY + 1`,
@@ -492,7 +498,7 @@ theorem stale_f : StaleSkip A 0x40 1 f₀ f₂ :=
 `skippedInc`, the one the ledger gains. -/
 theorem run_f : TempRunS A [] Q Q Q 0 hf 0x40 (r f₀ m₀) [] 0 false
     [⟨true, fun _ => 0, pInc, r f₂ m₁⟩] [.inc true] [] 1 false (r f₂ m₁) :=
-  .incStale .done (.staleSkip stale_f rfl rfl (access f₀) rfl rfl rfl (GState.callIdle_nil rfl)) stale_f
+  .incStale .done (.staleSkip stale_f rfl rfl (access f₀) rfl rfl rfl (GState.callIdle_nil rfl) rfl rfl) stale_f
     (fun _ => rfl) pInc_single
 
 theorem run_f_ledger :
@@ -520,7 +526,7 @@ theorem accessA (g : GState) (m : Nat → Nat) : CallAccessible hfa (r g m) 0x40
 theorem own_staleA {cw : Nat → Prop} [DecidablePred cw] :
     OwnStepS A [] Qa Qa 0 cw hfa (fun _ => 0) pInc (r f₀ mz) (r f₂ pInc) :=
   .staleSkip stale_f rfl rfl (accessA f₀ mz) (funext fun q => by simp [r, mz]) rfl rfl
-    (GState.callIdle_nil rfl)
+    (GState.callIdle_nil rfl) rfl rfl
 
 /-- After the call's drop of its temporary at `LEAN_RC_STICKY_DROP`: the
 count as it was, one `skippedDrop` recorded. -/
@@ -564,7 +570,7 @@ theorem own_dropA {cw : Nat → Prop} [DecidablePred cw] :
       rcases h with h | h
       · exact (h rfl).elim
       · exact absurd h (Nat.lt_irrefl 0))
-    rfl rfl (GState.callIdle_nil rfl)
+    rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 /-- **The stale skip, then the call's drop of that temporary**, as a
 labelled run: a skip, then a drop at `LEAN_RC_STICKY_DROP`, which skips. -/
@@ -592,6 +598,7 @@ theorem leA (q : Nat) : (r f₀ mz).mine q + hfa q ≤ (r f₀ mz).g.held q := b
 /-- The start, a state of the discipline: the box protected, multi-threaded
 at `LEAN_RC_STICKY_DROP`, retained through the caller's reference. -/
 theorem discA : Discipline Qa hfa (r f₀ mz) where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := inv_f₀
   markHeld_le := RunState.markHeld_le_of_nil rfl leA
   committed := RunState.committed_of_nil rfl leA
@@ -676,7 +683,7 @@ theorem own_N (rc : Int) (h : incRefN rc 1 = rc) (hR : RcRange rc) (hz : ¬ (Lay
       · rcases hx with hx | hx
         · exact (hx rfl).elim
         · simp [pInc, e] at hx)
-    rfl rfl (GState.callIdle_nil rfl)
+    rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 theorem run_N (rc : Int) (h : incRefN rc 1 = rc) (hR : RcRange rc) (hz : ¬ (Layout.rcSticky < rc ∧ rc < 0))
     (hinv : (gN' rc).Inv) :
@@ -727,7 +734,7 @@ open LeanObjectModelTests.OP3Writers (gAS gA0 hA0 rA WA0 lA own_startA)
 /-- **A valid fill start of the box, a temporary, into an empty array**
 (`OP3Writers.own_startA`): an own step attributing the call the writer. -/
 theorem fill_start_call : OwnStepS A [] (fun _ => False) Q 1 (· = 0x100) (fun _ => 0) (fun _ => 0) (fun _ => 0)
-    ⟨gAS, hA0, fun _ => False, fun _ => False⟩ (rA gA0) :=
+    ⟨gAS, hA0, fun _ => False, fun _ => False, none⟩ (rA gA0) :=
   own_startA
 
 theorem inv_gAS : gAS.Inv :=
@@ -737,7 +744,7 @@ theorem inv_gAS : gAS.Inv :=
 /-- **The same fill start is no step of the call's at `cw = ⊥`.** -/
 theorem fill_rejected :
     ¬ OwnStepS A [] (fun _ => False) Q 1 (fun _ => False) (fun _ => 0) (fun _ => 0) (fun _ => 0)
-      ⟨gAS, hA0, fun _ => False, fun _ => False⟩ (rA gA0) :=
+      ⟨gAS, hA0, fun _ => False, fun _ => False, none⟩ (rA gA0) :=
   start_rejected (w := WA0) inv_gAS (by simp [rA, gA0, GState.writers, PendingOp.writer?])
     (by simp [gAS, GState.writers])
 

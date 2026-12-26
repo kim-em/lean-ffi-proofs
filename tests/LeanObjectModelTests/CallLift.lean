@@ -145,7 +145,7 @@ theorem str_taskFree : TaskFree (strView 1).heap 0x40 :=
   taskFree_of fun c o ho size fs => by obtain ⟨-, rfl⟩ := strView_heap 1 c o ho; nofun
 
 theorem str_tokens (g : GState) (hr : g.raw = []) (hv : g.resv = []) (hp : g.V.pending = [])
-    (mine hf) : (RunState.mk g mine (fun _ => False) hf).g.TokensOK := by
+    (mine hf) {cw : Option Nat} : (RunState.mk g mine (fun _ => False) hf cw).g.TokensOK := by
   refine ⟨by simp [hr, hv], ?_, ?_, ?_⟩ <;> intro b hb <;> simp [hr, hv, hp] at hb
 
 /-- The call at its entry `CallState.entry [0x40] (strView 1) rd₁`. -/
@@ -180,7 +180,7 @@ then the discipline's at a pending increment. -/
 /-- The call's entry: all threads hold two references, the call one. -/
 def κP : RunState :=
   ⟨⟨strView 1, rd₁, heldOf [(0x40, 2)], [.incPending 0x40], [], [], [], [], [], []⟩, argRefs [0x40],
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, none⟩
 
 theorem κP_lift : κP.lift [] s₀ = κP :=
   RunState.lift_entry rfl (argRefs_le (by decide)) fun _ h => h
@@ -253,7 +253,7 @@ legal; the caller's protected object is then gone. -/
 
 def κQ : RunState :=
   ⟨⟨strView 1, rd₁, argRefs [0x40], [], [], [], [], [], [], []⟩, argRefs [0x40],
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, none⟩
 
 def Qs : Nat → Prop := (· = 0x40)
 
@@ -274,6 +274,7 @@ theorem str_rc {r : Nat} {o : Obj} (h : (strView 1).heap r = some o) : o.1.rc = 
   obtain ⟨-, rfl⟩ := strView_heap 1 _ _ h; rfl
 
 theorem κQ_disc : Discipline Qs (fun _ => 0) κQ where
+  noCallLoan _ h := by cases h
   inv := by
     show GlobalInv (strView 1) (argRefs [0x40]) [] []
     have e : argRefs [0x40] = heldOf [(0x40, 1)] := funext fun q => by
@@ -347,6 +348,7 @@ domain holds, and the drop is a run of own steps to the lifted next
 state. -/
 
 theorem κQ_disc₀ : Discipline (fun _ => False) (fun _ => 0) κQ where
+  noCallLoan _ h := by cases h
   inv := κQ_disc.inv
   markHeld_le := κQ_disc.markHeld_le
   committed := κQ_disc.committed
@@ -419,15 +421,15 @@ theorem disc_gen {Q : Nat → Prop} {g : GState} {mine hf : Nat → Nat} (hinv :
     (hpres : ∀ a, Q a → (g.V.heap a).isSome)
     (hret : ∀ a o, Q a → g.V.heap a = some o → o.1.rc < 0 → StableReach hf g a)
     (hown : ∀ a o, Q a → g.V.heap a = some o → isUnshared o.1.rc = true →
-      ¬ Accessible hf ⟨g, mine, fun _ => False, fun _ => False⟩ a ∧
-        ¬ DelAccess ⟨g, mine, fun _ => False, fun _ => False⟩ a)
+      ¬ Accessible hf ⟨g, mine, fun _ => False, fun _ => False, none⟩ a ∧
+        ¬ DelAccess ⟨g, mine, fun _ => False, fun _ => False, none⟩ a)
     (hp : g.pend = [] := by rfl)
     (hi : ∀ a, g.L.count (.incPending a) = 0 := by intro a; first | rfl | simp)
     (hlw : g.LedgerWF := by exact GState.ledgerWF_of_clean)
     (hsc : g.SharedClosed := by exact GState.sharedClosed_of_ofList _)
-    (htl : RunState.ThreadLocal hf ⟨g, mine, fun _ => False, fun _ => False⟩ := by
+    (htl : RunState.ThreadLocal hf ⟨g, mine, fun _ => False, fun _ => False, none⟩ := by
       first | exact RunState.threadLocal_of_allShared _ | exact RunState.threadLocal_of_ofList _) :
-    Discipline Q hf ⟨g, mine, fun _ => False, fun _ => False⟩ where
+    Discipline Q hf ⟨g, mine, fun _ => False, fun _ => False, none⟩ where
   inv := hinv
   markHeld_le := RunState.markHeld_le_of_nil hm hle
   committed := RunState.committed_of_nil hm hle hp hi
@@ -437,6 +439,7 @@ theorem disc_gen {Q : Nat → Prop} {g : GState} {mine hf : Nat → Nat} (hinv :
   winNotQ := GState.winNotQ_of_nil hp
   sharedClosed := hsc
   threadLocal := htl
+  noCallLoan op h := by rw [hp] at h; cases h
   present := hpres
   notDeleting a _ := by show a ∉ g.D; rw [hD]; exact List.not_mem_nil
   retained := hret
@@ -469,9 +472,9 @@ theorem disc_of {g : GState} {mine : Nat → Nat} (hinv : g.Inv) (hle : ∀ q, m
     (hi : ∀ a, g.L.count (.incPending a) = 0 := by intro a; first | rfl | simp)
     (hlw : g.LedgerWF := by exact GState.ledgerWF_of_clean)
     (hsc : g.SharedClosed := by exact GState.sharedClosed_of_ofList _)
-    (htl : RunState.ThreadLocal (fun _ => 0) ⟨g, mine, fun _ => False, fun _ => False⟩ := by
+    (htl : RunState.ThreadLocal (fun _ => 0) ⟨g, mine, fun _ => False, fun _ => False, none⟩ := by
       first | exact RunState.threadLocal_of_allShared _ | exact RunState.threadLocal_of_ofList _) :
-    Discipline (fun _ => False) (fun _ => 0) ⟨g, mine, fun _ => False, fun _ => False⟩ :=
+    Discipline (fun _ => False) (fun _ => 0) ⟨g, mine, fun _ => False, fun _ => False, none⟩ :=
   disc_gen hinv (fun q => hle q) hD hdels hm hst he (fun _ h => h.elim) (fun _ _ h => h.elim)
     (fun _ _ h => h.elim) hp hi hlw hsc htl
 
@@ -489,7 +492,7 @@ call reads it (`CallState.Reads`) through no reference it or its caller
 holds, and it is not persistent. -/
 
 def κR : RunState :=
-  ⟨⟨strView 1, rd₁, heldOf [(0x40, 1)], [], [], [], [], [], [], []⟩, argRefs [], fun _ => False, fun _ => False⟩
+  ⟨⟨strView 1, rd₁, heldOf [(0x40, 1)], [], [], [], [], [], [], []⟩, argRefs [], fun _ => False, fun _ => False, none⟩
 
 def sR : CallState := CallState.entry [] (strView 1) rd₁
 
@@ -563,7 +566,7 @@ theorem VB_drop : DecRef 0x40 VB rdB (.ok (VB₀, rdB)) :=
     exact ⟨[0x40], fun _ => none, VB_del, rfl, fun _ _ _ _ => rfl, fun _ _ _ _ h => by cases h⟩⟩
 
 def κB : RunState :=
-  ⟨⟨VB, rdB, heldOf [(0x40, 1)], [], [], [], [], [], [], []⟩, argRefs [0x40], fun _ => False, fun _ => False⟩
+  ⟨⟨VB, rdB, heldOf [(0x40, 1)], [], [], [], [], [], [], []⟩, argRefs [0x40], fun _ => False, fun _ => False, none⟩
 
 def sB : CallState := CallState.entry [0x40] VB rdB
 
@@ -608,7 +611,7 @@ theorem VA_wf : VA.WF A rd₁ := by
     fun c oc hc hne => absurd (single_heap hc).1 hne, (fun _ h => nomatch h), by decide⟩
 
 def κA : RunState :=
-  ⟨⟨VA, rd₁, heldOf [(0x40, 1)], [], [], [], [], [], [], []⟩, argRefs [0x40], fun _ => False, fun _ => False⟩
+  ⟨⟨VA, rd₁, heldOf [(0x40, 1)], [], [], [], [], [], [], []⟩, argRefs [0x40], fun _ => False, fun _ => False, none⟩
 
 def sA : CallState := CallState.entry [0x40] VA rd₁
 
@@ -673,7 +676,7 @@ def khf : Nat → Nat := single 0x80
 
 def κK : RunState :=
   ⟨⟨kV, krd, heldOf [(0x40, 1), (0x80, 1)], [], [], [], [], [], [], []⟩, argRefs [0x40],
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, none⟩
 
 def sK : CallState := CallState.entry [0x40] kV krd
 
@@ -709,6 +712,7 @@ theorem κK_lift : κK.lift [] sK = κK :=
     · rw [show κK.mine q = 0 from argRefs_ne e]; exact Nat.zero_le _) fun _ h => h
 
 theorem κK_disc : Discipline kQ khf κK where
+  noCallLoan _ h := by cases h
   inv := ⟨globalCount_of_check (l := kl) (by decide), fun _ h => nomatch h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show argRefs [0x40] q + single 0x80 q ≤ heldOf [(0x40, 1), (0x80, 1)] q
@@ -926,7 +930,7 @@ theorem p_drop : DecRef 0x40 pV prd (.ok (pV₀, prd)) :=
     exact ⟨[0x40, 2 ^ 48], fun _ => none, p_del, rfl, fun _ _ _ _ => rfl, fun _ _ _ _ h => by cases h⟩⟩
 
 def κV : RunState :=
-  ⟨⟨pV, prd, heldOf [(0x40, 1)], [], [], [], [], [], [], []⟩, argRefs [0x40], fun _ => False, fun _ => False⟩
+  ⟨⟨pV, prd, heldOf [(0x40, 1)], [], [], [], [], [], [], []⟩, argRefs [0x40], fun _ => False, fun _ => False, none⟩
 
 def sV : CallState := CallState.entry [0x40] pV prd
 
@@ -1025,7 +1029,7 @@ from it. The condition is the global invariant's form
 (`CallGlobal.objs`), asked of every object. -/
 def κO : RunState :=
   ⟨⟨⟨.ofList [(0x40, strObj 1), (0x80, strObj (2 ^ 31))], [], [(0x40, 33), (0x80, 33)]⟩, rd₁,
-      heldOf [(0x40, 1)], [], [], [], [], [], [], []⟩, argRefs [0x40], fun _ => False, fun _ => False⟩
+      heldOf [(0x40, 1)], [], [], [], [], [], [], []⟩, argRefs [0x40], fun _ => False, fun _ => False, none⟩
 
 example (G : Nat → Prop) : ¬ LiftEntry A (fun _ => False) (fun _ => 0) G κO [0x40] := fun h =>
   absurd (h.ranges 0x80 (strObj (2 ^ 31)) rfl) (by unfold RcRange; decide)

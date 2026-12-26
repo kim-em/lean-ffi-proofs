@@ -82,7 +82,7 @@ def lV : AllocView := ⟨.ofList ll, [], [(0x40, 24), (0x80, 32)]⟩
 
 def lrd : ByteReader := readerOf ll
 
-def ls : RunState := ⟨⟨lV, lrd, lheld, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+def ls : RunState := ⟨⟨lV, lrd, lheld, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem lwf : lV.WF A lrd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -99,6 +99,7 @@ theorem lwf : lV.WF A lrd := by
   · simp [lV] at hq
 
 theorem ldisc : Discipline lQ lheld ls where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv lV lheld [] [] from
     ⟨globalCount_of_check (l := ll) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
@@ -177,7 +178,7 @@ def uV : AllocView := ⟨.ofList ul, [], [(0x40, 24), (0x80, 24)]⟩
 
 def urd : ByteReader := readerOf ul
 
-def us : RunState := ⟨⟨uV, urd, lheld, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+def us : RunState := ⟨⟨uV, urd, lheld, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem uwf : uV.WF A urd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -194,6 +195,7 @@ theorem uwf : uV.WF A urd := by
   · simp [uV] at hq
 
 theorem udisc : Discipline lQ lheld us where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv uV lheld [] [] from
     ⟨globalCount_of_check (l := ul) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
@@ -643,7 +645,7 @@ def erd : ByteReader := readerOf el
 /-- The frame's reference to `T` and another thread's to `g`. -/
 def eheld : Nat → Nat := heldOf [(0x40, 1), (0x100, 1)]
 
-def es : RunState := ⟨⟨eV, erd, eheld, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+def es : RunState := ⟨⟨eV, erd, eheld, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem ewf : eV.WF A erd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -670,6 +672,7 @@ theorem ehle (q : Nat) : 0 + lheld q ≤ eheld q := by
   simp [List.lookup, b1, b2]
 
 theorem edisc : Discipline lQ lheld es where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv eV eheld [] [] from
     ⟨globalCount_of_check (l := el) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl ehle
@@ -1186,7 +1189,7 @@ def xV : AllocView := ⟨.ofList xl, [], [(0x40, 24), (0x80, 32), (0x200, 24)]�
 
 def xrd : ByteReader := readerOf xl
 
-def xst : RunState := ⟨⟨xV, xrd, lheld, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+def xst : RunState := ⟨⟨xV, xrd, lheld, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem xwf : xV.WF A xrd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -1203,6 +1206,7 @@ theorem xwf : xV.WF A xrd := by
   · simp [xV] at hq
 
 theorem xdisc : Discipline lQ lheld xst where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv xV lheld [] [] from
     ⟨globalCount_of_check (l := xl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
@@ -1548,7 +1552,7 @@ def kV : AllocView := ⟨.ofList kl, [], [(0x40, 24), (0x80, 40), (0x100, 8)]⟩
 
 def krd : ByteReader := readerOf kl
 
-def ks : RunState := ⟨⟨kV, krd, lheld, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+def ks : RunState := ⟨⟨kV, krd, lheld, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem kwf : kV.WF A krd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -1565,6 +1569,7 @@ theorem kwf : kV.WF A krd := by
   · simp [kV] at hq
 
 theorem kdisc : Discipline lQ lheld ks where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := show GlobalInv kV lheld [] [] from
     ⟨globalCount_of_check (l := kl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by

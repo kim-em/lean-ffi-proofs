@@ -141,10 +141,10 @@ theorem own_freeY (rd : ByteReader) (hV : V₀.WF A rd) :
 /-- After the other thread's start of `Z`, the call's exit at its run,
 moved to `1`, `Z`'s run left at `0`. -/
 def σ₈f (rd : ByteReader) : RunState :=
-  ⟨{ (σ₈ rd).g with dels := [⟨some (0x80, 0), [], none⟩] }, mine₁, fun _ => False, fun _ => False⟩
+  ⟨{ (σ₈ rd).g with dels := [⟨some (0x80, 0), [], none⟩] }, mine₁, fun _ => False, fun _ => False, none⟩
 
 theorem finY₈ (rd : ByteReader) : OwnDelFinish A tid 1 (σ₈ rd) (σ₈f rd) :=
-  .finish (.finish rfl rfl rfl rfl rfl rfl rfl rfl) ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  .finish (.finish rfl rfl rfl rfl rfl rfl rfl rfl) ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- The trace from the cut before the other thread's start of `Z`: the
 start (a push), then the call's exit at the moved cursor. -/
@@ -261,7 +261,7 @@ open LeanObjectModelTests.GlobalInv (heldOf globalCount_of_check)
 /-- **The entry**: `OwnDelRun`'s view and threads' references, no release
 in flight, the call holding its one reference to the root `0x400`. -/
 def e₀ (rd : ByteReader) : RunState :=
-  ⟨{ m₀ rd with pend := [] }, single 0x400, fun _ => False, fun _ => False⟩
+  ⟨{ m₀ rd with pend := [] }, single 0x400, fun _ => False, fun _ => False, none⟩
 
 /-- The call's reference to the root is one of the threads'. -/
 theorem mineE_le (q : Nat) : single 0x400 q ≤ heldOf ((0x400, 1) :: hA) q := by
@@ -306,12 +306,13 @@ theorem discE₀ (rd : ByteReader) : Discipline (fun _ => False) (fun _ => 0) (e
   callParked := (GState.callIdle_nil rfl).callParked_le _
   callMark := (GState.callIdle_nil rfl).callMark
   callOne := (GState.callIdle_nil rfl).callOne
+  noCallLoan _ h := by simp [e₀] at h
 
 /-- **The cut invariant at the entry** (`PhaseCut.of_idle`), no array
 exempt, as `OwnDelSeq`'s entry has it (`DelPhase`'s `cutE₀`). -/
 theorem cutR₀ {rd : ByteReader} (hV : Va.WF A rd) :
     PhaseCut A (fun _ => False) (fun _ => False) tid (fun _ => 0) [] [] (.base .idle) (e₀ rd) :=
-  PhaseCut.of_idle (DisciplineS.iff_nil.mpr (discE₀ rd))
+  PhaseCut.of_idle ((DisciplineS.iff_nil rfl).mpr (discE₀ rd))
     (RunState.LaidE.nil_iff.mpr (RunState.Laid.of_laid hV.laid)) (fun _ h => nomatch h)
     ⟨List.nodup_nil, by simp [e₀, m₀], by simp [e₀, m₀], by simp [e₀, m₀, Va, VM]⟩
 
@@ -321,11 +322,11 @@ theorem checkR {rd : ByteReader} (hV : Va.WF A rd) :
     OwnRel A tid (fun _ => 0) [] (.check 0x400 (-1)) (fun _ => 0) (fun _ => 0) (e₀ rd) (σ (m₀ rd)) := by
   have h : OwnRel A tid (fun _ => 0) [] (.check 0x400 (R (-1)).1.rc) (fun _ => 0) (fun _ => 0) (e₀ rd)
       ⟨{ (e₀ rd).g with pend := .release tid 0x400 :: (e₀ rd).g.pend },
-        fun q => (e₀ rd).mine q - single 0x400 q, (e₀ rd).mineTok, (e₀ rd).hfTok⟩ :=
+        fun q => (e₀ rd).mine q - single 0x400 q, (e₀ rd).mineTok, (e₀ rd).hfTok, (e₀ rd).callWin⟩ :=
     OwnRel.check_avail (o := R (-1)) (by decide) (by simp [GState.releasers, e₀, m₀])
       (by simp [e₀, m₀]) rfl (hV.countWordAt rfl) (by decide) (by decide)
       (show 1 ≤ single 0x400 0x400 by decide) (.root (.inl (by simp [e₀, single])))
-      (GState.callIdle_nil rfl) (fun _ h => by simp [GState.writers, e₀, m₀] at h)
+      (GState.callIdle_nil rfl) (fun _ h => by simp [GState.writers, e₀, m₀] at h) rfl
   have hm : (fun q => (e₀ rd).mine q - single 0x400 q) = fun _ => 0 :=
     funext fun q => Nat.sub_self _
   rw [hm] at h

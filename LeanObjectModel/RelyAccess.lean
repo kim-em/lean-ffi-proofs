@@ -318,7 +318,7 @@ theorem OtherStep.keeps_unreached {c p : Nat → Nat} {s s' : RunState}
     (hna : ¬ Accessible hf s b) (hnd : ¬ DelAccess s b) (hnr : ¬ s.g.Reserved b) :
     s'.g.V.heap b = s.g.V.heap b ∧ ∀ a, s'.g.L.count (.stale b a) = s.g.L.count (.stale b a) := by
   have he : s'.g.V.heap b = s.g.V.heap b := Classical.byContradiction fun hne => by
-    rcases h.access_heap b hne with h0 | ha | ⟨-, ha⟩ | ⟨-, hr⟩ | ⟨hc, hp⟩ | ⟨hps, op, hop, -, hx⟩
+    rcases h.access_heap b hne with h0 | ha | ⟨-, ha⟩ | ⟨-, hr⟩ | ⟨hc, hp⟩ | ⟨hps, op, hop, hcn, hx⟩
     · rw [h0] at hb; cases hb
     · exact hna ha.accessible
     · exact hnd ha
@@ -327,7 +327,7 @@ theorem OtherStep.keeps_unreached {c p : Nat → Nat} {s s' : RunState}
       exact hna (hp.trans_roots fun r hr => .root (.inl (by
         have := h.notCall r; have := hc.markHeld r; omega)))
     · -- what an operation reaches the threads reach (`hpa`)
-      exact hna (hpa hps b (GState.OpReach.pendReach hop hx))
+      exact hna (hpa hps b (GState.OpReach.pendReach hop hx (OtherStepP.callLent_false h hcn)))
   exact ⟨he, h.stale (by rw [he]; exact hb) (fun hbD => hnd (.root hbD)) fun h => hna h.1⟩
 
 /-- **Another thread's step keeps the body and the `stale` entries of

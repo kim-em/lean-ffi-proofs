@@ -155,7 +155,7 @@ example : gs = fun rc ha l R B pre pd =>
     (⟨⟨heapOf rc l, R, B⟩, rdOf pre rc, heldL ha l, [], [], [], R, [], [], pd⟩ : GState) := rfl
 example : rs = fun rc ha ma l R B pre pd w =>
     (⟨gs rc ha l R B pre pd, fun q => if w = some q then 0 else heldL ma l q, (· ∈ R),
-      fun _ => False⟩ : RunState) := rfl
+      fun _ => False, none⟩ : RunState) := rfl
 
 theorem heapOf_ne {rc : Int} {l : List (Nat × Obj)} {x : Nat} (h : x ≠ 0x40) :
     heapOf rc l x = l.lookup x := by
@@ -589,7 +589,7 @@ theorem store_own {Ψ : RetPolicy} {Q₀ Q : Nat → Prop} {tid : Nat} {hf : Nat
       have e := hQa x hx
       show heapOf rc l' x = heapOf rc l x
       rw [hheap]; simp [LeanHeap.set, e])
-    rfl rfl (GState.callIdle_nil rfl)
+    rfl rfl (GState.callIdle_nil rfl) rfl rfl
 
 end Writers
 
@@ -1053,6 +1053,7 @@ theorem held_leP (q : Nat) : (P0 0 0).mine q + hfP q ≤ (P0 0 0).g.held q := by
 theorem tlP : (P0 0 0).ThreadLocal hfP := RunState.threadLocal_of_ofList [(0x40, aObj 0)]
 
 theorem discP₀ : Discipline Qa hfP (P0 0 0) where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := ⟨globalCount_of_check (l := [(0x40, aObj 0)]) (hl := [(0x40, 0)]) (L := []) (D := [])
     (by decide +kernel), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl held_leP
@@ -1088,7 +1089,7 @@ theorem discP₀ : Discipline Qa hfP (P0 0 0) where
   callMark := (GState.callIdle_nil rfl).callMark
   callOne := (GState.callIdle_nil rfl).callOne
 
-theorem discP : DisciplineS Qa (fun _ => False) hfP [] (P0 0 0) := DisciplineS.iff_nil.mpr discP₀
+theorem discP : DisciplineS Qa (fun _ => False) hfP [] (P0 0 0) := (DisciplineS.iff_nil rfl).mpr discP₀
 
 /-- **The decimal split path's trace, at the persistent reading**:
 `x₃` (160 limbs) at `0x40`, persistent; the word `wordP` expanding its
@@ -1158,6 +1159,7 @@ theorem tlL : (P0 1 1).ThreadLocal hfL := RunState.threadLocal_of_ofList [(0x40,
 theorem callAccL : CallAccessible hfL (P0 1 1) 0x40 := acc_a (.inl (by decide))
 
 theorem discL₀ : Discipline Qa hfL (P0 1 1) where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := ⟨globalCount_of_check (l := [(0x40, aObj 1)]) (hl := [(0x40, 1)]) (L := []) (D := [])
     (by decide +kernel), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl held_leL
@@ -1191,7 +1193,7 @@ theorem discL₀ : Discipline Qa hfL (P0 1 1) where
   callMark := (GState.callIdle_nil rfl).callMark
   callOne := (GState.callIdle_nil rfl).callOne
 
-theorem discL : DisciplineS Qa (fun _ => False) hfL [] (P0 1 1) := DisciplineS.iff_nil.mpr discL₀
+theorem discL : DisciplineS Qa (fun _ => False) hfL [] (P0 1 1) := (DisciplineS.iff_nil rfl).mpr discL₀
 
 /-- **The decimal split path's trace, at the lent reading**: `x₃` at
 `0x40` at count 1, the caller's one reference; the word `wordL`; the run

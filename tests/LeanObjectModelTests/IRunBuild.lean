@@ -82,10 +82,10 @@ def g₂ : GState :=
 def g₃ : GState :=
   { g₂ with V := VK l₃, rd := readerOf l₃, held := heldOf [(0x40, 2)], pend := [] }
 
-def σ₀ : RunState := ⟨g₀, fun _ => 0, fun _ => False, fun _ => False⟩
-def σ₁ : RunState := ⟨g₁, fun _ => 0, fun _ => False, fun _ => False⟩
-def σ₂ : RunState := ⟨g₂, fun _ => 0, fun _ => False, fun _ => False⟩
-def σ₃ : RunState := ⟨g₃, fun _ => 0, fun _ => False, fun _ => False⟩
+def σ₀ : RunState := ⟨g₀, fun _ => 0, fun _ => False, fun _ => False, none⟩
+def σ₁ : RunState := ⟨g₁, fun _ => 0, fun _ => False, fun _ => False, none⟩
+def σ₂ : RunState := ⟨g₂, fun _ => 0, fun _ => False, fun _ => False, none⟩
+def σ₃ : RunState := ⟨g₃, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem heap_cases {a b : Obj} {x : Nat} {o : Obj}
     (h : LeanHeap.ofList [(0x40, a), (0x100, b)] x = some o) :
@@ -215,7 +215,7 @@ theorem openK :
     PendStep A (fun _ => 0) (fun q => if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) g₀ g₁ := by
   refine PendStep.getOpen (x := 0x100) (w := 0x40) (h := gPHdr) (size := 16) (l := .persistent [])
     rfl (by decide) (by decide) List.not_mem_nil
-    ⟨.inr ⟨rfl, gbP, rfl, rfl⟩, (fun _ h => by cases h), List.not_mem_nil, fun _ h => by cases h⟩
+    ⟨.inr (.inl ⟨rfl, gbP, rfl, rfl⟩), (fun _ h => by cases h), List.not_mem_nil, fun _ h => by cases h⟩
     (fun _ h => by cases h) (fun _ h => by cases h) (fun _ => rfl) VK₁_eq ?_ rfl rfl rfl rfl rfl rfl rfl
     writes₀₁ (fun _ => by decide)
   funext q
@@ -254,6 +254,7 @@ theorem closeK :
 /-! ## The discipline before the get, and each step another thread's -/
 
 theorem disc₀ : Discipline QK hfK σ₀ where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := ⟨globalCount_of_check (l := l₀) (hl := [(0x40, 1)]) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show 0 + hfK q ≤ heldOf [(0x40, 1)] q
@@ -337,7 +338,7 @@ theorem otherOpen : OtherStep A [] QK hfK (fun _ => 0)
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ hw _ => absurd hw (by simp [σ₀, g₀, GState.writers]), rfl, .inr (.inl openK),
-    fun _ h => absurd h (by simp [σ₀, g₀])⟩
+    fun _ h => absurd h (by simp [σ₀, g₀]), fun op hl => by cases op with | refGet x y b l => (cases l <;> simp [PendingOp.callLent] at hl; simp [σ₀, σ₁, g₀, g₁]) | _ => simp [PendingOp.callLent] at hl⟩
   · show 0 + 0 + hfK q ≤ heldOf [(0x40, 1)] q
     simp [hfK]
   · rw [GState.markHeld_nil rfl]
@@ -392,7 +393,7 @@ theorem otherInc : OtherStep A [] QK hfK (fun _ => 0)
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ hw _ => absurd hw (by simp [σ₁, g₁, g₀, GState.writers, PendingOp.writer?]), rfl, .inr (.inl incK),
-    fun op hop y hy => ?_⟩
+    fun op hop y hy => ?_, fun op hl => by cases op with | refGet x y b l => (cases l <;> simp [PendingOp.callLent] at hl; simp [σ₁, σ₂, g₁, g₂]) | _ => simp [PendingOp.callLent] at hl⟩
   · show 0 + 0 + hfK q ≤ heldOf [(0x40, 2)] q
     by_cases e : q = 0x40
     · subst e; decide
@@ -445,7 +446,7 @@ theorem otherClose : OtherStep A [] QK hfK (fun q => if q = 0x40 ∧ ¬ IsScalar
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ hw _ => absurd hw (by simp [σ₂, g₂, g₁, g₀, GState.writers, PendingOp.writer?]), rfl, .inr (.inl closeK),
-    fun op hop y hy => ?_⟩
+    fun op hop y hy => ?_, fun op hl => by cases op with | refGet x y b l => (cases l <;> simp [PendingOp.callLent] at hl; simp [σ₂, σ₃, g₂, g₃]) | _ => simp [PendingOp.callLent] at hl⟩
   · show (if q = 0x40 ∧ ¬ IsScalar 0x40 then 1 else 0) + 0 + hfK q ≤ heldOf [(0x40, 3)] q
     by_cases e : q = 0x40
     · subst e; decide
@@ -620,7 +621,7 @@ def lR : List (Nat × Obj) := [(0x40, box (-2)), (0x100, gR₀)]
 
 def gR : GState := ⟨VK lR, readerOf lR, heldOf [(0x40, 2)], [], [], [], [], [], [], []⟩
 
-def σR : RunState := ⟨gR, fun _ => 0, fun _ => False, fun _ => False⟩
+def σR : RunState := ⟨gR, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 /-- The references the set stores (`w`'s) and releases (none). -/
 def cR : Nat → Nat := fun y => gbP.2.refs.count y
@@ -678,6 +679,7 @@ theorem retainedR {x : Nat} (h : Retained hfK gR x) : x = 0x40 := by
     simp [RelySteps.box, ObjBody.refs, ObjBody.fields] at hlt
 
 theorem disc_R : Discipline QK hfK σR where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := ⟨globalCount_of_check (l := lR) (hl := [(0x40, 2)]) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show 0 + hfK q ≤ heldOf [(0x40, 2)] q
@@ -739,7 +741,7 @@ theorem otherSet : OtherStep A [] QK hfK cR pR σR σ₀ := by
     (fun _ h => by rcases h with h | h <;> cases h), OtherStep.staleRule_of fun _ _ _ _ => rfl,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl,
-    GState.PendKept.of_nil rfl⟩
+    GState.PendKept.of_nil rfl, fun _ _ => rfl⟩
   · show cR y ≤ heldOf [(0x40, 2)] y
     rw [cR_eq]
     by_cases e : y = 0x40

@@ -142,7 +142,7 @@ abbrev hf : Nat → Nat := heldOf [(t, 1)]
 `t`, at count `n + 1`, the ledger empty. -/
 def sR (n : Nat) : RunState :=
   ⟨⟨VR ((n + 1 : Nat) : Int), rdR ((n + 1 : Nat) : Int), heldOf [(t, n + 1)], [], [], [],
-      [(0x1000, 24)], [], [], []⟩, heldOf [(t, n)], (· = (0x1000, 24)), fun _ => False⟩
+      [(0x1000, 24)], [], [], []⟩, heldOf [(t, n)], (· = (0x1000, 24)), fun _ => False, none⟩
 
 abbrev s₀ : RunState := sR 0
 
@@ -230,7 +230,7 @@ theorem retainR_own (n : Nat) (e : incRefN ((n + 1 : Nat) : Int) 1 = ((n + 2 : N
       have hx := only_t (fun x h => by simp only [sR]; rw [heap_ne h, heap_ne h])
         (fun x h => single_ne h) hx
       rw [hx]; exact .inr (.root (.inl (by simp [sR, heldOf, List.lookup]))))
-    rfl rfl (GState.callIdle_nil rfl)⟩
+    rfl rfl (GState.callIdle_nil rfl) rfl rfl⟩
 
 theorem inc₁ : incRefN ((0 + 1 : Nat) : Int) 1 = ((0 + 2 : Nat) : Int) := by decide
 theorem inc₂ : incRefN ((1 + 1 : Nat) : Int) 1 = ((1 + 2 : Nat) : Int) := by decide
@@ -292,7 +292,7 @@ def mt₃ : Nat × Nat → Prop := fun b => (b = (0x1000, 24) ∨ b ∉ [(0x1000
 def s₃ : RunState :=
   ⟨⟨V₃, rdR 3, fun q => heldOf [(t, 3)] q + single 0x1000 q - pairTT.2.refs.count q, [], [], [],
       raw₃, [], [], []⟩,
-    fun q => heldOf [(t, 2)] q + single 0x1000 q - pairTT.2.refs.count q, mt₃, fun _ => False⟩
+    fun q => heldOf [(t, 2)] q + single 0x1000 q - pairTT.2.refs.count q, mt₃, fun _ => False, none⟩
 
 theorem adopt_alloc :
     AllocStep A (fun q => pairTT.2.refs.count q) (single 0x1000) (sR 2).g s₃.g :=
@@ -330,7 +330,7 @@ theorem adopt_own (W : List Nat) (Ψ : RetPolicy) :
       simp [Layout.ctorObjsOff] at hy1
       omega)
     (fun _ _ hx _ _ => absurd hx.1 hx.2)
-    rfl (GState.callIdle_nil rfl) rfl⟩
+    rfl (GState.callIdle_nil rfl) rfl rfl rfl⟩
 
 theorem step₃ (tl : List GcdAct) (hR : Roles tl) (W : List Nat) :
     GcdStep A Q₀ 0 hf gA W .idle (fun q => pairTT.2.refs.count q) (single 0x1000) (sR 2) s₃ .idle
@@ -371,7 +371,7 @@ def raw₄ : List (Nat × Nat) := [(0x1000, 24)]
 def mt₄ : Nat × Nat → Prop := fun b => (mt₃ b ∨ b ∉ raw₃ ++ []) ∧ b ∈ raw₄ ++ []
 def s₄ : RunState :=
   ⟨⟨VR 3, rdR 3, heldOf [(t, 3)], [], [], [], raw₄, [], [], []⟩, heldOf [(t, 2)], mt₄,
-    fun _ => False⟩
+    fun _ => False, none⟩
 
 theorem retire_V : (VR 3) = V₃.retire 0x1000 pairTT.extent := by
   rw [pairTT_extent]
@@ -424,7 +424,7 @@ theorem retire_own (W : List Nat) (Ψ : RetPolicy) :
       · subst h; rw [show s₃.g.V.heap t = some (tObjR 3) from rfl] at h0; cases h0
       · rw [show s₄.g.V.heap x = (VR 3).heap x from rfl, heap_ne h] at h1; cases h1)
     (fun _ _ hx _ _ => absurd hx.1 hx.2)
-    rfl (GState.callIdle_nil rfl) rfl⟩
+    rfl (GState.callIdle_nil rfl) rfl rfl rfl⟩
 
 theorem mt₄_blk : mt₄ (0x1000, 24) := by simp [mt₄, mt₃, raw₃, raw₄]
 
@@ -448,7 +448,7 @@ theorem step₄ (tl : List GcdAct) (hR : Roles tl) (W : List Nat) :
 def mt₅ : Nat × Nat → Prop := fun b => (mt₄ b ∨ b ∉ raw₄ ++ []) ∧ b ∈ ([] : List (Nat × Nat)) ++ []
 def s₅ : RunState :=
   ⟨⟨VP 3 [] [(t, 32)], rdR 3, heldOf [(t, 3)], [], [], [], [], [], [], []⟩, heldOf [(t, 2)], mt₅,
-    fun _ => False⟩
+    fun _ => False, none⟩
 
 theorem free_alloc : AllocStep A (fun _ => 0) (fun _ => 0) s₄.g s₅.g :=
   .free (p := 0x1000) (n := 24) (.inl (by decide)) (by decide) rfl (fun _ _ => rfl) rfl rfl rfl rfl rfl rfl
@@ -463,7 +463,7 @@ theorem free_own (W : List Nat) (Ψ : RetPolicy) :
     (fun x o h0 h1 => by
       rw [show s₅.g.V.heap x = s₄.g.V.heap x from rfl, h0] at h1; cases h1)
     (fun _ _ hx _ _ => absurd hx.1 hx.2)
-    rfl (GState.callIdle_nil rfl) rfl⟩
+    rfl (GState.callIdle_nil rfl) rfl rfl rfl⟩
 
 theorem step₅ (tl : List GcdAct) (hR : Roles tl) (W : List Nat) :
     GcdStep A Q₀ 0 hf gA W .idle (fun _ => 0) (fun _ => 0) s₄ s₅ .idle (c₄ tl) (c₅ tl) := by
@@ -483,11 +483,11 @@ theorem step₅ (tl : List GcdAct) (hR : Roles tl) (W : List Nat) :
 
 def s₆ : RunState :=
   ⟨⟨VP 4 [] [(t, 32)], rdR 4, heldOf [(t, 4)], [], [], [], [], [], [], []⟩, heldOf [(t, 3)], mt₅,
-    fun _ => False⟩
+    fun _ => False, none⟩
 
 def s₇ : RunState :=
   ⟨⟨VP 3 [] [(t, 32)], rdR 3, heldOf [(t, 3)], [], [], [], [], [], [], []⟩, heldOf [(t, 2)], mt₅,
-    fun _ => False⟩
+    fun _ => False, none⟩
 
 theorem inv₆ : s₆.g.Inv := ⟨globalCount_of_check (l := lR 4) (hl := [(t, 4)]) (by decide),
   fun _ h => by cases h⟩
@@ -509,7 +509,7 @@ theorem retainY_own (W : List Nat) (Ψ : RetPolicy) :
       have hx := only_t (fun x h => by simp only [s₅, s₆]; rw [heap_ne h, heap_ne h])
         (fun x h => single_ne h) hx
       rw [hx]; exact .inr (.root (.inl (by simp [s₅, heldOf, List.lookup]))))
-    rfl rfl (GState.callIdle_nil rfl)⟩
+    rfl rfl (GState.callIdle_nil rfl) rfl rfl⟩
 
 theorem step₆ (tl : List GcdAct) (hR : Roles tl) (W : List Nat) :
     GcdStep A Q₀ 0 hf gA W .idle (fun _ => 0) (single t) s₅ s₆ .idle (c₅ tl) (c₆ tl) :=
@@ -541,7 +541,7 @@ theorem dropY_own (W : List Nat) (Ψ : RetPolicy) :
       have hx := only_t (fun x h => by simp only [s₆, s₇]; rw [heap_ne h, heap_ne h])
         (fun _ _ => rfl) hx
       rw [hx]; exact .inr (.root (.inl (by simp [s₆, heldOf, List.lookup]))))
-    rfl rfl (GState.callIdle_nil rfl)⟩
+    rfl rfl (GState.callIdle_nil rfl) rfl rfl⟩
 
 theorem setRc_VP : (VP 3 [] [(t, 32)]).heap = (VP 4 [] [(t, 32)]).heap.setRc t 3 := by
   have := (rcUpdate (f := fun _ => (3 : Int)) (rc := 4) (P := []) (B := [(t, 32)]) rfl)

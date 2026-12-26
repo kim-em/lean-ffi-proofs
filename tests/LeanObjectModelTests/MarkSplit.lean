@@ -265,7 +265,7 @@ theorem pause : ∃ rd rd', MarkSplit A Q (sp0 rd) (sp1 rd) ∧ MarkSplit A Q (s
   subst hr; rw [hd] at hx; simp at hx
 
 /-- The paused state as a call's: the call holds nothing. -/
-def rsp (rd' : ByteReader) : RunState := ⟨sp2 rd', fun _ => 0, fun _ => False, fun _ => False⟩
+def rsp (rd' : ByteReader) : RunState := ⟨sp2 rd', fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 /-- **The parked reference is no other thread's to drop**: a step of
 another thread consuming the marking thread's reference to `R` is no
@@ -776,8 +776,8 @@ state of the discipline). -/
 theorem releases (rd' : ByteReader) :
     MarkCleanup A (fun _ => 0) (sz rd') (sz1 rd') ∧ MarkCleanup A (fun _ => 0) (sz1 rd') (sz2 rd') ∧
     OtherStep A [] Q (fun _ => 0) (fun _ => 0) (fun _ => 0)
-      ⟨sz rd', fun _ => 0, fun _ => False, fun _ => False⟩
-      ⟨sz1 rd', fun _ => 0, fun _ => False, fun _ => False⟩ := by
+      ⟨sz rd', fun _ => 0, fun _ => False, fun _ => False, none⟩
+      ⟨sz1 rd', fun _ => 0, fun _ => False, fun _ => False, none⟩ := by
   have h1 : MarkCleanup A (fun _ => 0) (sz rd') (sz1 rd') :=
     .release (i := 0) (r := rz) rfl rfl (by simp [rz, Marking.spend, rw1, rw0, Mw_eq])
       (sz_unparked rfl rz_parked _) rfl
@@ -843,7 +843,7 @@ def cg2 (rd' : ByteReader) : GState :=
   ⟨Vs1, rd', hs, [] ++ markResetLedger (Vr cs).heap [0x100] hs [] [0x100], [], [], [], [], [rc1], []⟩
 
 /-- The call's run states: it holds the one reference the record parks. -/
-def cr (g : GState) : RunState := ⟨g, hs, fun _ => False, fun _ => False⟩
+def cr (g : GState) : RunState := ⟨g, hs, fun _ => False, fun _ => False, none⟩
 
 /-- An own walk step from a split step of the call's record. -/
 theorem walkStep {g g' : GState} (h : MarkSplit A Q g g')
@@ -945,6 +945,7 @@ example : ∃ rd rd' tr d,
 /-- The call's entry state is one of the discipline: it holds every
 reference, protects nothing, and nothing is marked. -/
 theorem crDisc (rd : ByteReader) : Discipline Q (fun _ => 0) (cr (ss0 rd)) where
+  noCallLoan _ h := by cases h
   inv := show GlobalInv (Vr cs) hs [] [] from
     ⟨globalCount_of_check (l := lr cs) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => Nat.le_refl _
@@ -1035,7 +1036,7 @@ def kg0 (rd : ByteReader) : GState := ⟨Vr c2, rd, h2, [], [], [], [], [], [], 
 def kg1 (rd : ByteReader) : GState := { kg0 rd with marks := [rk0] }
 
 /-- The call's run states: it holds one reference. -/
-def kr (g : GState) : RunState := ⟨g, one, fun _ => False, fun _ => False⟩
+def kr (g : GState) : RunState := ⟨g, one, fun _ => False, fun _ => False, none⟩
 
 theorem o2_at : (Vr c2).heap 0x100 = some o2 := rfl
 
@@ -1067,6 +1068,7 @@ theorem one_le (q : Nat) : one q + one q ≤ h2 q := by
 /-- The call's entry state is one of the discipline: the call and its
 frame hold the leaf's two references, nothing protected or marked. -/
 theorem krDisc (rd : ByteReader) : Discipline Q one (kr (kg0 rd)) where
+  noCallLoan _ h := by cases h
   inv := show GlobalInv (Vr c2) h2 [] [] from
     ⟨globalCount_of_check (l := lr c2) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => one_le q

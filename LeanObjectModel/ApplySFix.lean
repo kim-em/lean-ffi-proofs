@@ -939,7 +939,7 @@ theorem ApplyPostWalk.under {Q : Nat → Prop} {hf : Nat → Nat} {E : RuntimeEn
   -- the release of `f`'s reference
   refine ⟨rfl, fun _ u₄ hP₄ hr₄ => ?_⟩
   obtain ⟨rdA, rdB, -, hE⟩ := hend
-  obtain ⟨hinc, hh, hL, hm, hD', hdl, hraw, hrv, hmk, hpd, hmt, hft⟩ := hE
+  obtain ⟨hinc, hh, hL, hm, hD', hdl, hraw, hrv, hmk, hpd, hmt, hft, -⟩ := hE
   have hu₄ : u₄.g.V = t₄.1 ∧ u₄.g.rd = t₄.2 ∧
       (∀ q, u₄.g.held q = s.g.held q + argRefs fixed q - single f q) ∧
       (∀ q, u₄.mine q = s.mine q + argRefs fixed q - single f q) ∧

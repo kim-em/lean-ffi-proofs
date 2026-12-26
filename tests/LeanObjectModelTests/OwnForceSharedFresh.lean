@@ -171,7 +171,7 @@ def a₁ : Nat → Nat := argRefs ([0x100] ++ [box 0])
 def s₁ : RunState :=
   ⟨⟨Vr, rdr, fun q => σ₁.g.held q + argRefs [0x100] q - single 0x80 q, σ₁.g.L ++ [], σ₁.g.D,
       σ₁.g.dels, σ₁.g.raw, σ₁.g.resv, σ₁.g.marks, σ₁.g.pend⟩,
-    fun q => σ₁.mine q + argRefs [0x100] q - single 0x80 q, σ₁.mineTok, σ₁.hfTok⟩
+    fun q => σ₁.mine q + argRefs [0x100] q - single 0x80 q, σ₁.mineTok, σ₁.hfTok, σ₁.callWin⟩
 
 /-- The release records no skip: `K`'s increment is of a
 multi-threaded count, `F`'s drop changes its count and deletes

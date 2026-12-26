@@ -325,6 +325,7 @@ theorem OtherStepP.fixed_le {Pw : Nat → Prop} {c p : Nat → Nat} {s s' : RunS
   · rw [h.callAccessible_unshared hd hkeep hca ho hu, ho] at ho'; cases ho'
     simp only [hu, ↓reduceIte, Nat.le_refl]
 
+
 /-- **Another thread's legacy step keeps what the call reaches through
 fixed slots**, from a state of `DisciplineS` with the call's writers kept:
 by induction on the reach, each object reached stays allocated and off
@@ -336,7 +337,7 @@ theorem OtherStepP.callStableReach_keep {Pw : Nat → Prop} {c p : Nat → Nat} 
     {W : List Nat} (h : OtherStepP A Ψ Q Pw hf c p s s') (hd : DisciplineS Q Pw hf W s)
     (hkeep : ∀ w : EdgeWriter, w.dst ∈ W → s'.g.pend.count (.writer w) = s.g.pend.count (.writer w))
     {a : Nat} (ha : CallStableReach hf s a) : CallStableReach hf s' a := by
-  have hd' := (hd.otherStepP h hkeep).2.1
+  have hd' := hd.otherStepB h hkeep
   have hG := hd.inv.1
   have hG' := hd'.inv.1
   have key : ∀ {x : Nat}, CallStableReach hf s x →
@@ -399,14 +400,22 @@ theorem OtherStepT.callStableReach_keep {P : Nat → Prop} {tid : Nat} {W : List
     fun w hw => step.callWriters w hw
   have hwf : ∀ w ∈ s.g.writers, w.dst ∉ s.g.D ∧ ¬ s.g.Reserved w.dst := fun w hw =>
     ⟨(hd.pendingEdge.wf w hw).notD, (hd.pendingEdge.wf w hw).notReserved⟩
-  rcases step.legacy hwf with hP | ⟨s₂, hP₁, hP₂, _t, _b, he⟩ | ⟨_t, _w, _b, _k, -, hl⟩
+  rcases step.legacy hwf with hP | ⟨s₂, hcw₂, hP₁, hP₂, t', b, he⟩ | ⟨_t, _w, _b, _k, -, hl⟩
   · exact hP.callStableReach_keep hd hkeep ha
   · have hc : ∀ w : EdgeWriter, s'.g.pend.count (.writer w) = s₂.g.pend.count (.writer w) :=
       fun w => by rw [he, List.count_erase]; simp
     have hkeep₁ : ∀ w : EdgeWriter, w.dst ∈ W →
         s₂.g.pend.count (.writer w) = s.g.pend.count (.writer w) :=
       fun w hw => by rw [← hc w]; exact hkeep w hw
-    have hd₂ := (hd.otherStepP hP₁ hkeep₁).2.1
+    -- the get records count the same at the erased check's two sides
+    have hg : ∀ y (op : PendingOp), op.getWord? y ≠ none →
+        s'.g.pend.count op = s₂.g.pend.count op := fun y op hop => by
+      rw [he, List.count_erase]
+      have : (PendingOp.staleCheck t' b == op) = false := by
+        rw [beq_eq_false_iff_ne]; intro e; subst e; exact hop rfl
+      simp [this]
+    have hd₂ := (hd.otherStepP hP₁ hkeep₁ (hcw₂.trans step.callWin) fun y hy op hop => by
+      rw [← hg y op hop]; exact step.callWinRec y hy op hop).2.1
     exact hP₂.callStableReach_keep hd₂ (fun w _ => hc w) (hP₁.callStableReach_keep hd hkeep₁ ha)
   · exact hl.callStableReach_fwd step.mine_eq ha
 

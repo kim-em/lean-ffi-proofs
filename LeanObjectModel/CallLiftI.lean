@@ -202,7 +202,7 @@ theorem RunState.At.eq_liftIn {σ : RunState} {s : CallState} (h : σ.At s)
     (hle : ∀ q, σ.mine q ≤ σ.g.held q) : σ.liftIn [] s σ.g.raw σ.g.resv = σ :=
   (RunState.eq_lift (κ := σ) (K := []) h.view h.bytes
     (fun q => by have := hle q; rw [h.mine] at this ⊢; omega) (List.append_nil _).symm rfl rfl
-    rfl rfl rfl rfl (fun q => by rw [h.mine]) h.mineTok rfl).symm
+    rfl rfl rfl rfl (fun q => by rw [h.mine]) h.mineTok rfl rfl).symm
 
 /-- A call's entry state lifts to the run state it is entered at. -/
 theorem RunState.at_entry {κ : RunState} {xs : List Nat} (hm : κ.mine = argRefs xs)

@@ -49,19 +49,20 @@ abbrev Q₀ : Nat → Prop := (· = 0x40)
 
 /-- The run's first state: `RefSwapRetained`'s, its bytes the heap's encoding. -/
 def σ : RunState := ⟨⟨V₀, readerOf l, heldOf hl, [], [], [], [], [], [], []⟩, fun _ => 0,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, none⟩
 
 /-- After the other thread's `Ref.set g v`: `g` holds `v` (`0x80`), its
 bytes re-encoded. -/
 def σ' : RunState :=
   ⟨⟨{ V₀ with heap := V₀.heap.set 0x100 (g₀.1, g₁.2) }, readerOf l₁,
     fun y => heldOf hl y + p y - c y, [], [], [], [], [], [], []⟩, fun _ => 0,
-    fun _ => False, fun _ => False⟩
+    fun _ => False, fun _ => False, none⟩
 
 /-- The call state at `σ`: no reference of the call's, no token. -/
 def cs : CallState := ⟨V₀, readerOf l, fun _ => 0, [], []⟩
 
 theorem disc₀ : Discipline Q₃ hf σ where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := ⟨globalCount_of_check (l := l) (hl := hl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show 0 + hf q ≤ heldOf hl q
@@ -120,7 +121,7 @@ theorem step : OtherStepP A [] Q₃ P₃ hf c p σ σ' := by
     (fun _ h => by rcases h with h | h <;> cases h), OtherStep.staleRule_of fun _ _ _ _ => rfl,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl,
-    GState.PendKept.of_nil rfl⟩
+    GState.PendKept.of_nil rfl, fun _ _ => rfl⟩
   · show c y ≤ heldOf hl y
     rw [c_eq, held_eq]; (repeat' split) <;> omega
   · rw [c_eq] at hy
@@ -285,6 +286,7 @@ abbrev cs : CallState := LeanObjectModelTests.MarkEvent.SwapLift.cs
 abbrev σ : RunState := LeanObjectModelTests.MarkEvent.SwapLift.σ
 
 theorem disc₀ : Discipline Q₃ hf σ where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := ⟨globalCount_of_check (l := l) (hl := hl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show LeanObjectModelTests.MarkEvent.SwapLift.mine₀ q + hf q ≤ heldOf hl q
@@ -369,7 +371,7 @@ def p₂ : Nat → Nat := fun y => g₁.2.refs.count y
 def σ₂ : RunState :=
   ⟨⟨{ σ₁.g.V with heap := σ₁.g.V.heap.set 0x100 (g₀.1, b₃) }, readerOf l₂,
     fun y => σ₁.g.held y + p₂ y - 0, σ₁.g.L, σ₁.g.D, σ₁.g.dels, σ₁.g.raw, σ₁.g.resv, σ₁.g.marks,
-    σ₁.g.pend⟩, σ₁.mine, σ₁.mineTok, σ₁.hfTok⟩
+    σ₁.g.pend⟩, σ₁.mine, σ₁.mineTok, σ₁.hfTok, σ₁.callWin⟩
 
 theorem mine₁_eq (q : Nat) : σ₁.mine q = 0 := by
   show LeanObjectModelTests.MarkEvent.SwapLift.mine₀ q + g₀.2.refs.count q -
@@ -468,7 +470,7 @@ theorem step₂ : OtherStepP A [] Q₃ P₃ hf (fun _ => 0) p₂ σ₁ σ₂ := 
     (fun _ h => by rcases h with h | h <;> cases h), OtherStep.staleRule_of fun _ _ _ _ => rfl,
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl, .inl rfl,
-    GState.PendKept.of_nil rfl⟩
+    GState.PendKept.of_nil rfl, fun _ _ => rfl⟩
   · show 0 + σ₁.mine q + hf q ≤ σ₁.g.held q
     rw [mine₁_eq, hf_eq, held₁_eq]; (repeat' split) <;> omega
   · show 0 + σ₁.mine q + hf q + 0 + 0 + 0 ≤ σ₁.g.held q + min (p₂ q) (0 - 0)

@@ -494,7 +494,7 @@ theorem ApplyAuxI.nestRun {Q₀ Q : Nat → Prop} {hf : Nat → Nat} {S : CodeSp
       rw [hc₅]; split <;> rfl
     have hOX : OverExit m.rf f m.hdr m.n x c.stop.1 c.stop.2
         ⟨⟨c.stop.1, c.stop.2, fun q => x.g.held q - c₅ q, L₃, x.g.D, x.g.dels, raw₃, resv₃, x.g.marks,
-          x.g.pend⟩, fun q => x.mine q - c₅ q, mt₃, x.hfTok⟩ :=
+          x.g.pend⟩, fun q => x.mine q - c₅ q, mt₃, x.hfTok, x.callWin⟩ :=
       ⟨L₃, raw₃, resv₃, mt₃, hraw₃, hL₃, hL₃', by simp only [hc₅']⟩
     have hrun₃' := (hrun₃.anyM (Qm := Q)).ofOwn (env := OtherStep A Ψ Q hf)
     obtain ⟨hd₆, -⟩ := hrun₃'.callMut hd₄ hQ₀ hM

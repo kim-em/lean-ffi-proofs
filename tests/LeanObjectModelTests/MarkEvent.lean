@@ -436,10 +436,10 @@ open LeanObjectModelTests.RelySteps.RefSwapRetained (s s' hf swapOK held_eq g₀
 open LeanObjectModelTests.RelySteps.RefSet (g₁ c p c_eq)
 
 /-- The call's run state: it holds `v`. -/
-def sm : RunState := ⟨s.g, fun q => if q = 0x80 then 1 else 0, fun _ => False, fun _ => False⟩
+def sm : RunState := ⟨s.g, fun q => if q = 0x80 then 1 else 0, fun _ => False, fun _ => False, none⟩
 
 /-- After the exchange: it holds `g`'s old word's reference (none, a scalar). -/
-def sm' : RunState := ⟨s'.g, fun q => sm.mine q + p q - c q, fun _ => False, fun _ => False⟩
+def sm' : RunState := ⟨s'.g, fun q => sm.mine q + p q - c q, fun _ => False, fun _ => False, none⟩
 
 /-- **The call's own exchange is an own step** (`OwnStepM.refx`). -/
 example : OwnStep A [] (· = 0x40) hf c p sm sm' :=
@@ -496,7 +496,8 @@ open LeanObjectModelTests.RelySteps.RefSet (g₁)
 def mine₀ : Nat → Nat := fun q => if q = 0x80 then 1 else 0
 
 def σ : RunState :=
-  ⟨⟨V₀, readerOf lS, heldOf hlS, [], [], [], [], [], [], []⟩, mine₀, fun _ => False, fun _ => False⟩
+  ⟨⟨V₀, readerOf lS, heldOf hlS, [], [], [], [], [], [], []⟩, mine₀,
+      fun _ => False, fun _ => False, none⟩
 
 def cs : CallState := ⟨V₀, readerOf lS, mine₀, [], []⟩
 
@@ -531,6 +532,7 @@ theorem wf : V₀.WF A (readerOf lS) := by
     first | exact absurd rfl hne | decide
 
 theorem discipline : Discipline QS hf σ where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := ⟨globalCount_of_check (l := lS) (hl := hlS) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show mine₀ q + hf q ≤ heldOf hlS q
@@ -864,7 +866,8 @@ def hlS : List (Nat × Nat) := [(0x40, 1), (0x80, 1), (0x100, 1)]
 def V₀ : AllocView := ⟨.ofList lS, [], [(0x40, 16), (0x80, 16), (0x100, 16)]⟩
 
 def σ : RunState :=
-  ⟨⟨V₀, readerOf lS, heldOf hlS, [], [], [], [], [], [], []⟩, mine₀, fun _ => False, fun _ => False⟩
+  ⟨⟨V₀, readerOf lS, heldOf hlS, [], [], [], [], [], [], []⟩, mine₀,
+      fun _ => False, fun _ => False, none⟩
 
 def cs : CallState := ⟨V₀, readerOf lS, mine₀, [], []⟩
 
@@ -907,6 +910,7 @@ theorem wf : V₀.WF A (readerOf lS) := by
     first | exact absurd rfl hne | decide
 
 theorem discipline : Discipline QS hf σ where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := ⟨globalCount_of_check (l := lS) (hl := hlS) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show mine₀ q + hf q ≤ heldOf hlS q
@@ -1049,7 +1053,8 @@ abbrev G : Nat → Prop := (· = 0x200)
 def V₀ : AllocView := ⟨.ofList lS, [], [(0x40, 16), (0x80, 16), (0x100, 16), (0x200, 16)]⟩
 
 def σ : RunState :=
-  ⟨⟨V₀, readerOf lS, heldOf hlS, [], [], [], [], [], [], []⟩, mine₀, fun _ => False, fun _ => False⟩
+  ⟨⟨V₀, readerOf lS, heldOf hlS, [], [], [], [], [], [], []⟩, mine₀,
+      fun _ => False, fun _ => False, none⟩
 
 def cs : CallState := ⟨V₀, readerOf lS, mine₀, [], []⟩
 
@@ -1102,6 +1107,7 @@ theorem wf : V₀.WF A (readerOf lS) := by
     first | exact absurd rfl hne | decide
 
 theorem discipline : Discipline QS hf σ where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := ⟨globalCount_of_check (l := lS) (hl := hlS) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show mine₀ q + hf q ≤ heldOf hlS q
@@ -1404,7 +1410,8 @@ def mine₀ : Nat → Nat := fun q => if q = 0x100 then 1 else 0
 def V₀ : AllocView := ⟨.ofList lS, [], [(0x40, 16), (0x100, 16), (0x200, 16)]⟩
 
 def σ : RunState :=
-  ⟨⟨V₀, readerOf lS, heldOf hlS, [], [], [], [], [], [], []⟩, mine₀, fun _ => False, fun _ => False⟩
+  ⟨⟨V₀, readerOf lS, heldOf hlS, [], [], [], [], [], [], []⟩, mine₀,
+      fun _ => False, fun _ => False, none⟩
 
 def cs : CallState := ⟨V₀, readerOf lS, mine₀, [], []⟩
 
@@ -1447,6 +1454,7 @@ theorem wf : V₀.WF A (readerOf lS) := by
     first | exact absurd rfl hne | decide
 
 theorem discipline : Discipline QS hf σ where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := ⟨globalCount_of_check (l := lS) (hl := hlS) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
     show mine₀ q + hf q ≤ heldOf hlS q
@@ -1583,7 +1591,7 @@ def VL : AllocView := ⟨.ofList lL, [], [(0x40, 16), (0x80, 16), (0x100, 16)]�
 
 def σ : RunState :=
   ⟨⟨VL, readerOf lL, heldOf hlL, [], [], [], [], [], [], []⟩, SwapLift.mine₀, fun _ => False,
-    fun _ => False⟩
+    fun _ => False, none⟩
 
 /-- After the other thread's check: its record, lending through `g`'s
 slot, and its pending increment of the box. -/
@@ -1621,6 +1629,7 @@ theorem held_le (q : Nat) : SwapLift.mine₀ q + hfL q ≤ heldOf hlL q := by
         h1]
 
 theorem discipline : Discipline (fun _ => False) hfL σ where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := ⟨globalCount_of_check (l := lL) (hl := hlL) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl held_le
   committed := RunState.committed_of_nil rfl held_le

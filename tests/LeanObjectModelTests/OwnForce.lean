@@ -78,7 +78,7 @@ def caller : Nat → Nat := heldOf [(0x40, 1)]
 
 def Q : Nat → Prop := fun q => q = 0x40
 
-def s : RunState := ⟨⟨V, rd, held, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+def s : RunState := ⟨⟨V, rd, held, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem wf : V.WF A rd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -114,6 +114,7 @@ theorem not_reach_T {roots : Nat → Prop} (hr : ¬ roots 0x40) :
     rw [key _ (mem_of_lookup hy)] at hlt; exact absurd hlt (by simp)
 
 theorem disc : Discipline Q caller s where
+  noCallLoan _ h := by cases h
   inv := show GlobalInv V held [] [] from
     ⟨globalCount_of_check (l := l) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
@@ -344,7 +345,7 @@ def grd : ByteReader := readerOf gl
 
 def gheld : Nat → Nat := heldOf [(0x40, 1)]
 
-def gs : RunState := ⟨⟨gV, grd, gheld, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+def gs : RunState := ⟨⟨gV, grd, gheld, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem gwf : gV.WF A grd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -370,6 +371,7 @@ theorem g_not_reach_T {roots : Nat → Prop} (hr : ¬ roots 0x40) :
     rw [key _ (mem_of_lookup hy)] at hlt; exact absurd hlt (by simp)
 
 theorem gdisc : Discipline Q caller gs where
+  noCallLoan _ h := by cases h
   inv := show GlobalInv gV gheld [] [] from
     ⟨globalCount_of_check (l := gl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
@@ -464,7 +466,7 @@ def hcaller : Nat → Nat := heldOf [(0x40, 1), (0x200, 1)]
 steps protect the string (`Q` less the thunk nonempty). -/
 def hQ : Nat → Prop := fun q => q = 0x40 ∨ q = 0x200
 
-def hs : RunState := ⟨⟨hV, hrd, hheld, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+def hs : RunState := ⟨⟨hV, hrd, hheld, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem hwf : hV.WF A hrd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -489,6 +491,7 @@ theorem h_not_reach {roots : Nat → Prop} {x : Nat} (key : ∀ p ∈ hl, p.2.2.
     rw [key _ (mem_of_lookup hy)] at hlt; exact absurd hlt (by simp)
 
 theorem hdisc : Discipline hQ hcaller hs where
+  noCallLoan _ h := by cases h
   inv := show GlobalInv hV hheld [] [] from
     ⟨globalCount_of_check (l := hl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
@@ -720,7 +723,7 @@ def srd : ByteReader := readerOf sl
 
 def sheld : Nat → Nat := heldOf [(0x40, 1)]
 
-def ss : RunState := ⟨⟨sV, srd, sheld, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+def ss : RunState := ⟨⟨sV, srd, sheld, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem swf : sV.WF A srd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -746,6 +749,7 @@ theorem s_not_reach_T {roots : Nat → Prop} (hr : ¬ roots 0x40) :
     rw [key _ (mem_of_lookup hy)] at hlt; exact absurd hlt (by simp)
 
 theorem sdisc : Discipline Q caller ss where
+  noCallLoan _ h := by cases h
   inv := show GlobalInv sV sheld [] [] from
     ⟨globalCount_of_check (l := sl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
@@ -913,7 +917,7 @@ def rl : List (Nat × Obj) := [(0x40, T), (0x80, rF), (0x100, rM)]
 
 def rs : RunState :=
   ⟨⟨⟨.ofList rl, [], [(0x40, 24), (0x80, 32), (0x100, 8)]⟩, readerOf rl, heldOf [(0x40, 1), (0x100, 1)],
-    [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+    [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 /-- **The claim admits a closure capturing a protected shared object**
 (HKEEP): the claim takes the closure's reference `0x80` out of the
@@ -968,6 +972,7 @@ theorem r_not_reach_T {roots : Nat → Prop} (hr : ¬ roots 0x40) :
 /-- The caller protects `T` and the multi-threaded `rM` and holds both
 directly; `rF` captures `rM`. -/
 theorem rdisc : Discipline rQ rcaller rs where
+  noCallLoan _ h := by cases h
   inv := show GlobalInv rs.g.V rs.g.held [] [] from
     ⟨globalCount_of_check (l := rl) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => Nat.le_of_eq (Nat.zero_add _)
@@ -1066,7 +1071,7 @@ def caller : Nat → Nat := heldOf [(0x200, 1)]
 
 def Q : Nat → Prop := fun _ => False
 
-def s : RunState := ⟨⟨V, rd, held, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+def s : RunState := ⟨⟨V, rd, held, [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 theorem wf : V.WF A rd := by
   refine ⟨encodes_readerOf (by decide) (by decide), List.nodup_nil, (fun _ h => nomatch h), by decide,
@@ -1083,6 +1088,7 @@ theorem wf : V.WF A rd := by
   · simp [V] at hq
 
 theorem disc : Discipline Q caller s where
+  noCallLoan _ h := by cases h
   inv := show GlobalInv V held [] [] from
     ⟨globalCount_of_check (l := l) (by decide), fun _ h => by cases h⟩
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => by
@@ -1153,7 +1159,7 @@ def P₀ : Obj := (⟨1, 16, 1, 0⟩, .ctor [] [])
 def l₀ : List (Nat × Obj) := [(0x40, T), (0x80, F), (0x200, P₀)]
 
 def s₀ : RunState := ⟨⟨⟨.ofList l₀, [], [(0x40, 24), (0x80, 24), (0x200, 16)]⟩, readerOf l₀, held,
-  [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False⟩
+  [], [], [], [], [], [], []⟩, fun _ => 0, fun _ => False, fun _ => False, none⟩
 
 /-- `OwnStepM.update`'s `own` premise at `T` in `s₀`, for a call
 consuming `c`. -/

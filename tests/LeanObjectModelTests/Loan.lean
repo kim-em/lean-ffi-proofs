@@ -64,11 +64,11 @@ def V₂ : AllocView := { V₁ with heap := V₁.heap.set 0x100 (X [0x40]) }
 
 def g₀ : GState := ⟨V₀, readerOf l₀, heldOf hl₀, [], [], [], [], [], [], []⟩
 
-def s₀ : RunState := ⟨g₀, heldOf [(0x40, 1), (0x100, 1)], fun _ => False, fun _ => False⟩
+def s₀ : RunState := ⟨g₀, heldOf [(0x40, 1), (0x100, 1)], fun _ => False, fun _ => False, none⟩
 def s₁ : RunState := ⟨{ g₀ with V := V₁, rd := readerOf l₁ }, heldOf [(0x40, 1), (0x100, 1)],
-  fun _ => False, fun _ => False⟩
+  fun _ => False, fun _ => False, none⟩
 def s₂ : RunState := ⟨{ g₀ with V := V₂, rd := readerOf l₂, held := heldOf hl₂ },
-  heldOf [(0x100, 1)], fun _ => False, fun _ => False⟩
+  heldOf [(0x100, 1)], fun _ => False, fun _ => False, none⟩
 
 /-! ## What the threads reach -/
 
@@ -154,6 +154,7 @@ theorem mine_le (q : Nat) : s₀.mine q ≤ heldOf hl₀ q := by
   simp [s₀, heldOf, List.lookup, beq_false_of_ne e1, beq_false_of_ne e2]
 
 theorem discipline₀ : Discipline Q hf s₀ where
+  noCallLoan _ h := by cases h <;> first | rfl | (rename_i h'; cases h')
   inv := inv₀
   markHeld_le := RunState.markHeld_le_of_nil rfl fun q => mine_le q
   committed := RunState.committed_of_nil rfl fun q => mine_le q
@@ -245,7 +246,7 @@ theorem step₁ {Ψ : RetPolicy} : OtherStep A Ψ Q hf (fun _ => 0) (fun _ => 0)
     (fun _ h => by rcases h with h | h <;> exact h.elim), fun _ _ _ _ hne => absurd rfl hne,
     fun _ h => absurd h (GState.not_reserved_nil rfl _),
     fun _ h => absurd h (GState.not_reserved_nil rfl _), fun _ hw _ => absurd hw (by rw [GState.writers_nil rfl]; exact List.not_mem_nil), rfl,
-    .inl rfl, GState.PendKept.of_nil rfl⟩
+    .inl rfl, GState.PendKept.of_nil rfl, fun _ _ => rfl⟩
   · show 0 + s₀.mine q + 0 ≤ heldOf hl₀ q; have := mine_le q; omega
   · show 0 + s₀.mine q + 0 ≤ heldOf hl₀ q; have := mine_le q; omega
   · rcases hx with hx | hx
