@@ -78,7 +78,7 @@ theorem frame_freeY (rd : ByteReader) (hV : V₀.WF A rd) :
   · exact absurd hbl (show ¬ V₂.blocks = V₁.blocks by decide)
   · have hb' : b = 0x40 := Classical.byContradiction fun hne => by
       change ([] : List Nat) = [0x40].erase b at hD
-      simp [List.erase_cons, Ne.symm hne] at hD
+      simp [Ne.symm hne] at hD
     rw [h, hb']
 
 /-- **Another thread's edge is outside the own frame**: its start of `Z`
@@ -170,7 +170,7 @@ theorem landing_sticky {rd : ByteReader} (hV : Va.WF A rd) :
       (show (m₅ rd).dels[0]? = some ⟨some (0x400, 2), [], some (tid, 0xC0)⟩ from rfl) rfl with
     ⟨_, _, _, _, ow, -, hwo, -, -, hup⟩ | ⟨_, _, _, _, _, he, -⟩
   · refine ⟨ow, hwo, ?_, hup⟩
-    have h0 : (m₅ rd).V.heap 0xC0 = some (LeanObjectModelTests.RelySteps.box SD) := rfl
+    have h0 : (σ (m₅ rd)).g.V.heap 0xC0 = some (LeanObjectModelTests.RelySteps.box SD) := rfl
     rw [h0] at hwo
     cases hwo
     rfl
