@@ -4766,7 +4766,9 @@ and its exit are on main.
       DEL-TASK-DEACTIVATE, DEL-RECORD-INV, RELAXRF-DROP, SKIP-LINEARIZE,
       OP3-LIFT, OP3-TEMP-PLACE, COPY-SRCDROP, GETWIN-2,
       IRUN-BUILD-PREFIX, IRUN-BUILD-HPUT, DROPFREES-HIADDR,
-      RUNTIME-COVERAGE, SIZED-HEADROOM, OP3-6b and DEC-RENDER-COLD,
+      RUNTIME-COVERAGE, SIZED-HEADROOM, OP3-6b, DEC-RENDER-COLD,
+      DEC-RENDER-WARM, DEC-RENDER-INIT, DEC-RENDER-BRANCHES,
+      DEC-ONCE-PREMISE and PERSIST-REACH,
       and, for a new contract that must exclude its case,
       ACQUIRE-ENTRY-SHARED's named entry condition.
   - Open, by name:
@@ -5110,8 +5112,24 @@ and its exit are on main.
       the budget; or a Kim-approved weaker statement.
     - OP3-6b (HKEEP): the budget as a premise of a run, and a run
       preserving `Headroom` from it; pending Kim's ruling.
-    - DEC-RENDER-COLD (Interference): the cold `lean_obj_once` path of
-      `Nat.reprFast`'s lazy globals, modelled or ruled out of scope.
+    - DEC-RENDER-COLD (Interference): the shared once-cell state and
+      the staged `lean_obj_once` steps, own and other threads', with
+      the publication-gated root; being planned.
+    - DEC-RENDER-WARM (Interference): `Nat.reprFast`'s warm dispatch
+      prefix before the decimal call, composed with `DecTraceOn`.
+    - DEC-RENDER-INIT (Interference): the two once cells' initializers
+      and the call's own persistent marking: the cold prefix.
+    - DEC-RENDER-BRANCHES (Interference): `Nat.reprFast`'s table and
+      `USize` branches, its boxed wrapper, and the decimal callee's
+      branch below `decSplitDigits` limbs.
+    - PERSIST-REACH (Interference): an object another thread has
+      marked persistent and not published, or an assumed step has
+      brought in persistent, is a root of the call's reach sets; the
+      call's own steps may act on it, which C's call cannot.
+    - DEC-ONCE-PREMISE (Interference): the Lean contract
+      `NatBigToDecimal` and `TempRunS`'s scope over-claim at a cold once
+      cell until DEC-ONCE-PREMISE; the once-cell premise as a Lean
+      premise of theirs and of the decimal trace's entry.
     - SKIP-LINEARIZE (Interference): the `m_rc` premise's row to state
       that a skipping drop is linearized at its deciding read, its
       runtime reads pinned in the audit; follows OP3-5-DEL.
@@ -6167,8 +6185,15 @@ and its exit are on main.
   argument's release tests read the current count (the stale relaxed
   reading is RELAXRF-DROP's); an entry reading `a` as lent is
   TEMPRUN-UNSHARED's (done, below: from a positive count within
-  `TempSafeRc`, the sign, also among other threads' steps, and the ledger at `a` kept for a sequential run), the cold `lean_obj_once` path DEC-RENDER-COLD's
-  (below). The gcd call's lent reading is GCD-UNSHARED's (done, below),
+  `TempSafeRc`, the sign, also among other threads' steps, and the ledger at `a` kept for a sequential run); both of
+  `Nat.reprFast`'s once cells initialized at the call's entry, the
+  callee's own `Nat.reprFast` calls on its chunks then reading them warm
+  (DEC-RENDER-COLD, below). Excluded from the first version (below:
+  DEC-RENDER-COLD, DEC-RENDER-WARM, DEC-RENDER-INIT,
+  DEC-RENDER-BRANCHES): `Nat.reprFast`'s own code around the call, its
+  table and `USize` branches, its boxed wrapper, and a grammar of the
+  callee's branch below `decSplitDigits` limbs (its run in `TempRunS`'s
+  scope). The gcd call's lent reading is GCD-UNSHARED's (done, below),
   and the decimal path's ownership provenance DEC-PROVENANCE's (done,
   below), with which TEMPRUNS-WRITERS closes, for the non-lent
   embeddings (DEC-PROVENANCE's known limit).
@@ -6448,14 +6473,238 @@ and its exit are on main.
   state of the discipline at no writer of the call's where the caller
   holds a reference to the argument (`DecTraceOn.unshared_sign_env`,
   `GcdTraceOn.unshared_sign_env`).
-- DEC-RENDER-COLD (owner: Interference). `DecTraceOn` reads the warm
-  path: `Nat.reprFast`'s lazy globals initialized (its once cells,
-  Repr.c:1867-1883). Each once cell is cold until its first use: a call
-  reaching a cell not yet initialized takes the cold path, where `lean_obj_once_cold` (object.cpp:2597-2605) runs the
-  initializer under a lock and marks the result persistent, a step no
-  `DecPriv` form admits. Exit condition: a model of the cold
-  `lean_obj_once` path, or a Kim ruling that it is out of scope. The
-  working aim is the model.
+- DEC-RENDER-COLD (owner: Interference). The decimal row
+  (`DecTraceOn`, docs/TRUST.md) has the premise that both of
+  `Nat.reprFast`'s once cells are initialized at the call's entry (state
+  1; it never reverts). It is needed: `lean_nat_big_to_decimal` itself
+  calls `Nat.reprFast` on its chunks (`renderDecimal`, Div.c:3480 and
+  3490 at the pin, calling `l_Nat_reprFast` at Basic.c:4260 and 4320),
+  and each such call reads the first cell, and a chunk of 128 or more
+  the second (Repr.c:1872-1878); at a cold cell `lean_obj_once_cold`
+  (object.cpp:2597-2605), unless its recheck under the cell's lock
+  finds another caller's initialization published, runs the initializer
+  (for the second cell `natPow 2 64`) and marks the result persistent,
+  which no `DecPriv` form admits. The two are the only once cells the
+  callee reaches, transitively through the compiled callees at the pin,
+  the runtime's calls back into compiled code included
+  (`scripts/once_reach.py`, run as
+  `LOM_LEAN4_SRC=<lean4 checkout> python3 -I scripts/once_reach.py`, at
+  the commit `scripts/runtime_audit.pins` pins: of the 122 exports of
+  the compiled core library, 8 reach a once cell through the code it
+  follows, and of those only `lean_nat_big_to_decimal` has a contract in
+  the model; its graph is a heuristic, which may add edges and does not
+  follow a closure an export receives from its caller, as
+  `lean_string_foldl` does, or a pointer the runtime computes, so the
+  cells it prints are candidates and a cell it does not print evidence,
+  not proof, that none is reached; `lean_nat_big_to_decimal`'s two reads
+  are confirmed in the pinned C at `renderDecimal`'s calls). A call through
+  `Nat.reprFast` at a `Nat` of at least `2^64` reads both cells before
+  it calls `lean_nat_big_to_decimal`, so the composed dispatch trace
+  (DEC-RENDER-WARM, DEC-RENDER-INIT) discharges the premise there; it
+  stays required for a direct entry to `lean_nat_big_to_decimal`.
+  Excluded from the first version, its exit DEC-RENDER-WARM's and
+  DEC-RENDER-BRANCHES' (and, for the cold reads, DEC-RENDER-INIT's): no
+  merged statement traces `Nat.reprFast`'s own code around the decimal
+  call (`l_Nat_reprFast` and its boxed wrapper, Repr.c:1867-1910 at
+  the pin): its two `lean_obj_once` reads, warm or cold, and its two
+  comparisons, the second, at a heap argument, of two heap operands
+  (object.cpp:1471-1475), retaining and dropping the argument
+  (`lean_bignum_nat_big_lt`, BigRuntime.c:9394-9449); its table branch
+  (Repr.c:1894-1899); its `USize` branch (Repr.c:1886-1891); the
+  wrapper's drop of its argument (Repr.c:1907); and the callee's branch
+  below `decSplitDigits` limbs (`DecEntry`) has no grammar of its own:
+  its end state is `NatBigToDecimal`'s and its run in `TempRunS`'s
+  scope. This item, the first stage: a shared once-cell
+  component of the global state beside the heap, with one frame at
+  every existing own, other-thread and marking step; the staged once
+  steps of `lean_obj_once` (lean.h:4005-4019) and `lean_obj_once_cold`
+  (object.cpp:2582-2606), own and other threads', each cell bound to its
+  initializer: the lock's acquisition, the state's recheck, the
+  initializer's edges, the `*loc` write, the persistent marking, the
+  publication (`state = 1`) and the release, a warm read admitted after
+  the publication and before the release; and reachability's root for a
+  live object at count 0 gated on publication. Exit condition: merged,
+  with the publication-gated root, stated as a rule PERSIST-REACH
+  reuses: a live object at count 0 off the deletion list is a root of
+  the call's reach only if it is published (the call's: `CallAccessible`,
+  `CallAccessibleR`, `CallStableReach`, `RunState.CallLoan`'s persistent
+  lender, the gate in `CallLoan` at the lender's head
+  (`chain.head?.getD x`, as its `.call` arm reads, covering
+  `.persistent []` and `.persistent chain`), not in `Lender.OK` or
+  `Lender.WinOK`, which the other threads' steps share, and the lift
+  premises' global
+  roots), the other threads' sets (`Accessible`, `OtherAccessible`,
+  `AccessibleX`, `AccessibleS`, `OtherStableReach`, `GState.UnparkedReach`)
+  left ungated, as the marker holds a pointer to it and its own
+  publishing store and its own get on it must stay other-thread steps,
+  an exactness over-approximation (PERSIST-REACH); the call takes no
+  persistent marking step today, and once this item stages the call's
+  own `lean_obj_once_cold`, the call holds its once result through its
+  own reference (`mine`) until the publication, the staged step keeping
+  `mine` at the result across the marking's zeroing of its count, and
+  the ungated other threads' sets then holding the call's own
+  unpublished result, a pure over-approximation, the marker being the
+  call; "published" is ghost
+  state the design adds, `GState` having none (its `marks` record only
+  `lean_mark_mt`), an object persistent at the run's entry (an image's
+  constant, a fixture's global) published by definition, and a once
+  cell's result being published exactly when its
+  cell's state is 1 (the `state = 1` store, object.cpp:2602, the step
+  that publishes it), with `EnvMark`'s once-cell marking then split from
+  its publication; a test that a marked but unpublished result is not a root and
+  one that it is after publication, both from real entries, and the
+  protocol's tests (two competing callers, a warm read before the
+  release, a read before publication rejected).
+- PERSIST-REACH (owner: Interference; a blocker of milestone 5's
+  completion, not a later refinement). An exactness over-approximation
+  of the call's reach: a live object at count 0 off the deletion list
+  that another thread has marked persistent (`EnvMark.markPersistent`,
+  RelySteps.lean:3089-3094 at 61e71096) but not published, or that an
+  assumed step has brought in persistent (a compacted region, a loaded
+  module's constant), so that the call has no pointer to it, is a root
+  of `CallAccessible` (RelySteps.lean:12122), `CallAccessibleR`
+  (:12128), `CallStableReach` (OwnStepS.lean:130), of the window's
+  persistent lender (`RunState.CallLoan`, OwnStepS.lean:149, its
+  `.persistent` arm) and of the lift premises' global roots
+  (`LiftStepOK`, CallLift.lean:215; `LiftEntry`, :1137; `LiftAt`,
+  CallLiftI.lean:1977; `IRestartsP`, :2037; `LiftAtLe`, CallLiftLe.lean:133;
+  `IRestartsRLe`, :180; `IRestartsR`, RelyBacked.lean:273; `RestartOK`,
+  IRunBuild.lean:51; `RunOK`, IRunBuildSlow.lean:65), all at 61e71096.
+  It is a root of the other threads' sets too, `Accessible`
+  (RelySteps.lean:12027), `OtherAccessible` (:12064), `AccessibleX`
+  (:12076), `AccessibleS` (DisciplineS.lean:52), `OtherStableReach`
+  (OtherStepT.lean:82), `GState.UnparkedReach` (RelySteps.lean:2085,
+  mixed: the call's unparked references are roots of it too) and `Lender.OK`
+  and `Lender.WinOK` (RelySteps.lean:1784, :1804, shared by both sides),
+  right there for the thread that marked it, which holds a pointer to
+  it. Those sets are shared by all the other threads, so leaving them
+  ungated lets a thread other than the marker reach it too: an
+  exactness over-approximation of the rely, not faithful, and
+  conservative, C's being narrower, as only the marker holds the
+  pointer. Everything reached through it is at count 0 at the marking
+  (`lean_mark_persistent` zeroes every count it reaches) and stays
+  shared after it (`sharedClosed`), so no unshared object is reached
+  through it. Where the call's own steps read these as a permission,
+  the model's step relation is a superset of C's at such an object
+  (docs/TRUST.md's `GState` row names the arms: `OwnStepS`'s `prim`,
+  `land`, `staleSkip`, `writer`, `thunk`, `get` and `check` arms,
+  `OwnStepM`'s `prim` and `thunk` arms, `OwnPrimStep`, `OwnRefx`,
+  `CallLand`, `ILiftsP`'s exchange reach, `ILiftsR` and the lift
+  premises): the call may acquire a reference to it or to what it
+  reaches, write a thunk's slot or exchange a ref reached through it.
+  The update arms', `OwnRefUpd`'s, `RefSwapDom`'s and `RefSwapResid`'s
+  authority (an owner the call reaches) admits nothing more there, the
+  updated object then being `Accessible`, which their `priv` (or
+  `ThreadLocal`) excludes; `OwnPublished`'s reach premise is discharged
+  from the reference it consumes. A theorem over every run still holds
+  of C; a claim of exactness, an existential or a non-vacuity claim
+  built on such a step does not. Where the other threads' steps read
+  the sets as a permission, or a negated set is an invariant's or a
+  conclusion's, a larger set is conservative; where a negated set is a
+  step's premise (an update's `priv`, `MarkSplit.start`'s
+  `UnparkedReach`, RelySteps.lean:3339), it narrows the step, vacuously
+  at such an object by `sharedClosed`, those premises concerning
+  unshared objects. The
+  consumers, classified by hand, are the 24 declarations reading the six
+  named sets at 61e71096 that `scripts/reach_consumers.py` lists (run as
+  `python3 -I scripts/reach_consumers.py`), and those with a count-0
+  root of their own, found by reading: `CallStableReach`,
+  `RunState.CallLoan` with `Lender.OK`, the lift premises,
+  `OtherStableReach` and `GState.UnparkedReach`. The merged
+  witnesses: `scripts/witness_roots.py` (run as
+  `python3 -I scripts/witness_roots.py`) finds, at 61e71096, 93
+  textual introductions of a count-0 root in `tests/` (a reach set's count-0
+  disjunct as a tuple, from a hypothesis, or a persistent lender) in
+  the closure of a test declaration naming a C-class arm, 32 of them
+  named with one directly: DecTraceKit's `acc_a` (which DecWitness's
+  `acc_a` and `retain_own` use), EpisodeReplayGet's `pend₁₂`, `pend₂₃`,
+  `chkX`, `comX`, `getChk` and `getCom`, ForceWDomain's `ps_reach`,
+  GetCommitGuard's `c₁`, `c₂` and `c₃`, GetSplit's `g₁`, `g₂`, `g₃`,
+  `checkA` and `tS`, GetWindow's `wJ` and `put_not_ownRefx`, IRunBuild's
+  `g₁`, `g₂`, `restartOK₂` and `restartOKR`, MainTextWitness's `gP₁`,
+  `gP₂`, `incP` and `getP`, MarkSplit's `resume`, RefSwapDomDerive's
+  `rootsJ` and `put_content2`, RelyBacked's `Scope.g₂` and SeqR's
+  `accessD`. None of their closures (resolved per file) builds an
+  environment marking or an assumed step; the script does not check
+  where a fixture's count-0 object came from (its docstring states what
+  it can miss). By hand: the tests' only `EnvMark` construction,
+  RelySteps' `PersistSkip`, is followed by no call step; and a fixture
+  that starts at a post-step state is an entry state, published by
+  definition, as GetWindow's `sJ` is (GetWindow.lean:881 at 61e71096, the state
+  after the assumed load `loadI`, :805, with `wJ`, :883, built from it):
+  an entry state following an assumed step, so the definition of
+  "published at entry" has to cover objects an assumed load introduced.
+  So no merged witness depends on an unpublished root; each is affected
+  until PERSIST-REACH, and stays a witness after it under that
+  definition. Exit condition: a design of
+  "published" (ghost state `GState` does not have) for an arbitrary
+  `lean_mark_persistent`, for an assumed step's persistent objects and,
+  by definition, for an object persistent at the run's entry, including
+  one an assumed load introduced before it (the merged witnesses'
+  fixtures all starting at such a state: `scripts/witness_roots.py`'s 93
+  introductions, with GetWindow's `sJ` an entry state after an assumed
+  load), with a
+  Codex ideal-design round, which is also asked whether the design can
+  gate the other threads' sets per thread without losing the marker's
+  publishing store and its own get, and if it can, so gated; then the
+  call's count-0 roots gated on it, by DEC-RENDER-COLD's rule, the
+  lender's gate in `RunState.CallLoan`; with negative tests from real
+  entries (at an unpublished mark, a `prim` acquisition, a `get` from a
+  persistent lender, an `OwnRefx` exchange and an `OwnPublished`
+  publication rejected) and the matching positive ones after its
+  publication. Follows DEC-RENDER-COLD.
+- DEC-ONCE-PREMISE (owner: Interference). The Lean contract
+  `NatBigToDecimal` (BigNumOps.lean:333, its domain
+  `NatBigToDecimalPre`) and `TempRunS`'s scope (TempRunS.lean:195)
+  over-claim at a cold once cell until DEC-ONCE-PREMISE. Their TRUST rows
+  state the premise as text (both of `Nat.reprFast`'s once cells
+  initialized at the call's entry), but the Lean text does not: a direct
+  call on `2^64` with the second cell cold takes the short branch, whose
+  chunk 446744073, at least 128, reads that cell cold, runs `natPow 2 64`
+  and leaves a persistent object, so the final view is not
+  `V.addObj r o` (`NewObj`), and the short path's persistent marking is
+  no `OwnStepS` arm's. The decimal row states the premise as text too,
+  its trace's entry (`DecEntry`) not: a direct call on `10^3064`, of at
+  least `decSplitDigits` limbs, renders a top chunk 10000, which reads
+  the second cell. The premise needs the once-cell state DEC-RENDER-COLD
+  adds; a call through `Nat.reprFast` meets it by DEC-RENDER-WARM's
+  composed trace. Exit condition: the premise, both cells at state 1, a
+  Lean premise of `NatBigToDecimalPre`, of `TempRunS`'s scope and of the
+  decimal trace's runtime entry (`DecEntry`, or a separate statement of
+  a run's correspondence with the trace), over DEC-RENDER-COLD's
+  once-cell state, a direct entry required to meet it, with a positive
+  test (a warm entry meets it) and a negative one (a cold entry does
+  not); after DEC-RENDER-COLD, with or before DEC-RENDER-WARM.
+- DEC-RENDER-WARM (owner: Interference). The warm dispatch prefix:
+  the comparisons' own edges (the second comparison's retain and drop
+  of the argument, which `NatBigCmp`'s end-state reading does not
+  trace) and the two warm reads, composed with `DecTraceOn` at the
+  callee's entry, the callee's nested reads warm, with
+  `DecTraceOn.embed_disc`, `DecTraceOn.sign`, the lent reading's
+  theorems and `DecTraceOn.holders_charged` lifted to the composed
+  trace, the comparison's events in its log. Follows DEC-RENDER-COLD.
+  Exit condition: merged, with a warm comparison at a positive-count
+  argument tested, and two non-vacuity witnesses: a direct entry to
+  `lean_nat_big_to_decimal` with the premise, and an entry through
+  `Nat.reprFast` whose nested reads are warm.
+- DEC-RENDER-INIT (owner: Interference). The cold prefix: the two
+  cells' initializers as exact sequences (the first a boxed 128, no
+  edge; the second `natPow 2 64`'s allocations, writes and drops,
+  verified at the pin), and the call's own persistent marking of its
+  fresh result, with its reference retired into the global's. Follows
+  DEC-RENDER-WARM. Exit condition: merged, with the composed trace from
+  cold cells tested.
+- DEC-RENDER-BRANCHES (owner: Interference). `Nat.reprFast`'s table
+  and `USize` branches (at a heap argument below `2^64`,
+  `lean_usize_of_nat`, lean.h:2636, calls `lean_usize_of_big_nat`, which
+  retains and drops it, BigRuntime.c:13675-13702), its boxed wrapper's
+  drop of its argument, and
+  the decimal callee's branch below `decSplitDigits` limbs, so the
+  dispatch trace covers every branch and both entries; the `Nat.reprFast`
+  dispatch row in docs/TRUST.md, and the decimal row's exclusion
+  removed. Follows DEC-RENDER-INIT. Exit condition: merged, with each
+  branch and the boxed entry tested, the `USize` branch at a heap
+  argument among them.
 - TEMPRUNS-SPARE (done; owner: Interference). A coverage gap, not a
   soundness gap: `TempRunS` cannot label a whole drop of a reference to
   `a` the call holds beyond its open temporaries **as spare**, with the

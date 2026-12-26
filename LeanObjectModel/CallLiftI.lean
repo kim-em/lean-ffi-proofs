@@ -320,7 +320,7 @@ theorem OwnStepM.walk_of_busy {Q Qm : Nat → Prop} {hf c p : Nat → Nat} {s s'
 /-- **The call's own `lean_mark_mt(w)` among other threads, from an idle
 state `σ` to an idle state `τ`** (trusted, docs/TRUST.md, the domain of
 `ILifts`'s mark event): at once, `τ = σ`, on a scalar or a root not
-`is_unshared` (object.cpp:684), a machine word (`w < addrSpace`, as a
+`is_unshared` (object.cpp:685), a machine word (`w < addrSpace`, as a
 `lean_object *` is; a walk's root is an object's address); otherwise the call's own step starting
 its record (`MarkSplit.start`, the call busy after it), rooted at `w`;
 the walk's iterations among other threads' steps, the call taking only
@@ -383,7 +383,7 @@ record is failed (`Marking.failed`) with the requests `prior ++ [n]`:
 the `fail` arm on the call's record (no other step fails a record of
 the call), whose iteration's pushes make the walk's `prior.length + 1`-th
 growth request, of `n` bytes, after the granted `prior`, and `new[]`
-throws `std::bad_alloc` (`lean_mark_mt`'s loop, object.cpp:687-720;
+throws `std::bad_alloc` (`lean_mark_mt`'s loop, object.cpp:687-745;
 `buffer::set_capacity`'s `new char[]`, buffer.h:39, through `expand`,
 before the push). The failure is not one of the call's own steps
 (`OwnStepM.walk` asks the call's records unfailed, and the discipline

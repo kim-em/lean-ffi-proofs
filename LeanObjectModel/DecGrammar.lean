@@ -43,9 +43,30 @@ This file is the trusted reading of that execution, in three layers:
 
 Scope (docs/TRUST.md, STATUS.md): successful returns only; the
 argument's release tests read the current count (the relaxed-read
-reading of a stale test stays the open item it is); `Nat.reprFast`'s
-lazy global initialized (the warm path, `Repr.c:1867-1883`: the cold
-`lean_obj_once` path, `object.cpp:2597-2605`, is a tracked STATUS item). The `Q₀` parameter is the domain the call's own
+reading of a stale test stays the open item it is); both of
+`Nat.reprFast`'s once cells initialized at the call's entry (state 1;
+it never reverts): the callee's own `Nat.reprFast` calls on its chunks
+(`Basic.c:4260`, `Basic.c:4320`, through `renderDecimal`) then read
+them warm, and they are the only once cells the callee reaches. A
+caller whose cell is cold enters `lean_obj_once_cold`
+(`object.cpp:2597-2605`), which, unless its recheck under the cell's
+lock finds another caller's initialization published, runs the
+initializer and marks the result persistent: for the first cell a boxed
+128, which the marking skips, but for the second `natPow 2 64`'s heap
+result, which no `DecPriv` form admits. The trace includes the nested
+calls' heap effects (their table and `USize` branches); their warm
+reads and scalar comparisons are no heap step. The run of
+`lean_nat_big_to_decimal` alone, from its entry: excluded from the
+first version (STATUS.md, DEC-RENDER-COLD and its follow-ups), with no
+trace of it, are the outer `Nat.reprFast`'s own code around the call
+(`l_Nat_reprFast` and its boxed wrapper, `Repr.c:1867-1910`),
+that is its two `lean_obj_once` reads, warm or cold, its two
+comparisons (the second, at a heap argument, of two heap operands,
+`object.cpp:1471-1475`, retains and drops `a`,
+`BigRuntime.c:9394-9449`), its table branch, its `USize` branch and
+the wrapper's drop of its argument; and, with no grammar of its own,
+the callee's branch below `decSplitDigits` limbs (its end state is
+`NatBigToDecimal`'s, its run in `TempRunS`'s scope). The `Q₀` parameter is the domain the call's own
 edges read against: `Q₀ = Q` for a shared argument, `Q₀ = fun b => Q b ∧
 b ≠ a` reading `a` as lent to the call (`Q ∖ {a}`).
 
@@ -597,7 +618,8 @@ adopted size first; the empty arrays with capacity, the power table's
 (Div.c:3471), the root accumulator's (Div.c:3477, `accAlloc`) and
 Div.c:3488's, are encoded at adoption; Div.c:3750 is outside the
 decimal path (`ofDigitsDC`, parsing); the list-to-array conversion of
-Repr.c:1827 is a closed-term initializer, outside the warm path); an in-place update of a scalar
+Repr.c:1827 is a closed-term initializer, run at the module's
+initialization and outside the call); an in-place update of a scalar
 array's bytes, a string's, a push onto an array, or the pop of a scalar
 element; or a whole primitive among a unit increment, a live or whole
 decrement, an exclusive full array's growth (`lean_array_push` at an
