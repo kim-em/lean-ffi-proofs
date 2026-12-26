@@ -4848,7 +4848,10 @@ and its exit are on main.
         premise on the root's count, because the model's `decRefCold`
         returns a count at every other count, and the root restriction
         stays with the conversion to `DecRef`
-        (`DropPreGlobal.decRefCold_skips`). This is the model's totality:
+        (`DropPreGlobal.decRefCold_skips`). `DropPreGlobal.exists_decRef`:
+        the same for `DecRef`; both are instances of
+        `DropPreGlobal.exists_dropBy`, for any count primitive that frees
+        only where `decRef` does. This is the model's totality:
         the runtime's direct call on a single-threaded count above `1` is
         outside its contract in every build (`DecRefColdPre`); it asserts
         in a build with assertions (`lean_is_never_freed`, lean.h:695) and
@@ -4865,7 +4868,8 @@ and its exit are on main.
         LIFO order, two equal slots, a survivor's count and a surviving
         cycle, the outcome at `DropGlobal`'s pending-copy fixture, the
         outcomes that delete nothing (a box at `-2` moved to `-1`, at `2`
-        left unchanged); and a negative for each premise, the others
+        left unchanged), `DecRef` at the box at `2` (moved to `1`) and at
+        the pending-copy fixture; and a negative for each premise, the others
         holding and no `Deletion` existing (`N₀`: the global count; `N₁`,
         `N₂`: the ledger condition's target and source restrictions;
         `N₃`: the held reference; `N₄`: the final drop).

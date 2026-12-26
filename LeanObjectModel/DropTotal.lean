@@ -37,6 +37,9 @@ does).
   comparison (lean.h:696) holds and the call returns without a write
   (object.cpp:474). The runtime contract excludes that call in every
   build (PLAN.md's `lean_dec_ref_cold` row; `DecRefColdPre`).
+  `DropPreGlobal.exists_decRef` is the same for `DecRef` (`lean_dec_ref`):
+  both are instances of `DropPreGlobal.exists_dropBy`, for any count
+  primitive that frees only where `decRef` does.
 
 The proof of the first is a forward simulation of `delLoop`. At each point
 of the loop, the drops paid to an object `c` are one per reference from the
@@ -442,35 +445,23 @@ theorem decN_fix {rc : Int} (h : decRef rc = some rc) : ∀ k, decN rc k = some 
   | 0 => rfl
   | k + 1 => by simp [decN, decN_fix h k, h]
 
-/-- **`lean_dec_ref_cold` returns in its domain** (not trusted): from the
-drop's domain over the global invariant (`DropPreGlobal`), `DecRefCold` has
-an `.ok` outcome, at every count of the root. This is the model's
-totality: a direct call of the runtime's on a single-threaded count above
-`1` is outside its contract in every build (`DecRefColdPre`), asserts in a
-build with assertions (lean.h:695), and without them returns without a
-write (object.cpp:474). At a count it leaves (persistent, sticky, frozen,
-or single-threaded above `1`) the view and bytes are unchanged; at one it
-moves (`rc + 1` in the multi-threaded band) the root's count word is
-written (`DropCountWords`); at `1` or `-1` the deletion runs
-(`Deletion.exists_of_globalCount`). There the outcome the proof chooses has
-the old bytes with each changed survivor's count word written: each such
-survivor is a reference of a freed object (`DropTouches`), so its word is
-readable and apart from every other object (`DropCountWords`), and the
-words are disjoint. `DeletionBytes` itself, which callers get, keeps the
-bytes outside the freed objects' extents and blocks and the changed count
-words, and requires each changed count word to hold its new count; here
-those words are apart from the freed objects (`DropCountWords`), so the
-freed storage's bytes are unconstrained. -/
-theorem DropPreGlobal.exists_decRefCold (pre : DropPreGlobal A held own L D a V rd) :
-    ∃ V' rd', DecRefCold a V rd (.ok (V', rd')) := by
+/-- **A drop returns in its domain** (not trusted), for any count
+primitive `f` that frees only where `decRef` does: from `DropPreGlobal`,
+`DropBy f` has an `.ok` outcome. `DecRef` (`f = decRef`) and `DecRefCold`
+(`f = decRefCold`) are its instances (`DropPreGlobal.exists_decRef`,
+`DropPreGlobal.exists_decRefCold`). -/
+theorem DropPreGlobal.exists_dropBy {f : Int → Option Int}
+    (hf : ∀ rc, f rc = none → LeanObjectModel.decRef rc = none)
+    (pre : DropPreGlobal A held own L D a V rd) :
+    ∃ V' rd', DropBy f a V rd (.ok (V', rd')) := by
   obtain ⟨hinv, hown, hown_a, hL, hcw, -⟩ := pre
   have hheld : 1 ≤ held a := by have := hown a; omega
   have hG := hinv.1
   obtain ⟨o, ho, -⟩ := hcw a (.inl rfl)
   have hl4 : ∀ r : Int, (rcBytes r).length = 4 := fun r => by simp [rcBytes]
-  rcases hd : LeanObjectModel.decRefCold o.1.rc with _ | rc'
+  rcases hd : f o.1.rc with _ | rc'
   · obtain ⟨F, H', hD⟩ := Deletion.exists_of_globalCount hG hL hheld fun o' ho' => by
-      rw [ho] at ho'; cases ho'; exact decRef_none_of_decRefCold hd
+      rw [ho] at ho'; cases ho'; exact hf _ hd
     obtain ⟨S, hS, -⟩ := id hG
     -- the survivors whose count changes
     let Ch := S.filter fun c => decide (c ∉ F ∧ (H' c).map (·.1.rc) ≠ (V.heap c).map (·.1.rc))
@@ -560,6 +551,38 @@ theorem DropPreGlobal.exists_decRefCold (pre : DropPreGlobal A held own L D a V 
       simp only [hd, e, ite_false]
       exact ⟨o, ho, rfl, by simpa [hl4] using writeBytes_writesOnly rd a (rcBytes rc'),
         writeBytes_bytesAt rd a (rcBytes rc')⟩
+
+/-- **`lean_dec_ref_cold` returns in its domain** (not trusted): from the
+drop's domain over the global invariant (`DropPreGlobal`), `DecRefCold` has
+an `.ok` outcome, at every count of the root. This is the model's
+totality: a direct call of the runtime's on a single-threaded count above
+`1` is outside its contract in every build (`DecRefColdPre`), asserts in a
+build with assertions (lean.h:695), and without them returns without a
+write (object.cpp:474). At a count it leaves (persistent, sticky, frozen,
+or single-threaded above `1`) the view and bytes are unchanged; at one it
+moves (`rc + 1` in the multi-threaded band) the root's count word is
+written (`DropCountWords`); at `1` or `-1` the deletion runs
+(`Deletion.exists_of_globalCount`). There the outcome the proof chooses has
+the old bytes with each changed survivor's count word written: each such
+survivor is a reference of a freed object (`DropTouches`), so its word is
+readable and apart from every other object (`DropCountWords`), and the
+words are disjoint. `DeletionBytes` itself, which callers get, keeps the
+bytes outside the freed objects' extents and blocks and the changed count
+words, and requires each changed count word to hold its new count; here
+those words are apart from the freed objects (`DropCountWords`), so the
+freed storage's bytes are unconstrained. -/
+theorem DropPreGlobal.exists_decRefCold (pre : DropPreGlobal A held own L D a V rd) :
+    ∃ V' rd', DecRefCold a V rd (.ok (V', rd')) :=
+  pre.exists_dropBy fun _ => decRef_none_of_decRefCold
+
+/-- **`lean_dec_ref` returns in its domain** (not trusted): from
+`DropPreGlobal`, `DecRef` has an `.ok` outcome, at every count of the
+root. Above `1` it moves the count to `rc - 1` (the root's count word is
+written, `DropCountWords`); at `0` it leaves it; elsewhere it is
+`decRefCold`'s, as for `DropPreGlobal.exists_decRefCold`. -/
+theorem DropPreGlobal.exists_decRef (pre : DropPreGlobal A held own L D a V rd) :
+    ∃ V' rd', DecRef a V rd (.ok (V', rd')) :=
+  pre.exists_dropBy fun _ h => h
 
 end Outcome
 

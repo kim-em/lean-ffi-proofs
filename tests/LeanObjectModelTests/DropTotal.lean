@@ -30,7 +30,9 @@ import LeanObjectModelTests.GetSplit
 - **The outcomes that delete nothing**: at a box at `-2` the outcome
   moves the count to `-1`, writing `-1` into its count word and no other
   byte (`outcome_move`); at `2` it leaves the view and the bytes
-  (`outcome_leave`).
+  (`outcome_leave`). `lean_dec_ref` at the box at `2` moves it to `1`
+  (`outcome_decRef`), and at the pending-copy fixture returns through the
+  deletion (`outcome_copy_decRef`).
 - **Each premise of `Deletion.exists_of_globalCount` is needed**:
   - the global count (`N₀`): `a → [c, c]`, both at `-1`, no ledger entry;
   - the ledger premise's target restriction (`N₁`): `a → [c, c]`, both at
@@ -209,6 +211,30 @@ theorem outcome_leave : (∃ V' rd', DecRefCold 0x40 (Vw 2 gx0) (rdR 2) (.ok (V'
   cases ho
   rw [show decRefCold (RelySteps.box 2).1.rc = some 2 by decide] at h
   simpa only [show ((2 : Int) = (RelySteps.box 2).1.rc) = True from eq_true rfl, ite_true] using h
+
+/-- **`lean_dec_ref` at the same box at `2`** moves the count to `1`: an
+outcome exists, and every outcome has the box at `1`, its count word
+holding `1`, and no other byte written. -/
+theorem outcome_decRef : (∃ V' rd', DecRef 0x40 (Vw 2 gx0) (rdR 2) (.ok (V', rd'))) ∧
+    ∀ V' rd', DecRef 0x40 (Vw 2 gx0) (rdR 2) (.ok (V', rd')) →
+      V'.heap 0x40 = some (RelySteps.box 1) ∧ BytesAt rd' 0x40 (rcBytes 1) ∧
+        WritesOnly (rdR 2) rd' 0x40 4 := by
+  refine ⟨pre_leave.exists_decRef, fun V' rd' h => ?_⟩
+  obtain ⟨o, ho, h⟩ := h
+  cases ho
+  rw [show decRef (RelySteps.box 2).1.rc = some 1 by decide] at h
+  simp only [show ((1 : Int) = (RelySteps.box 2).1.rc) = False by decide, ite_false] at h
+  obtain ⟨o', ho', rfl, hw, hb⟩ := h
+  cases ho'
+  refine ⟨?_, hb, hw⟩
+  show (Vw 2 gx0).heap.setRc 0x40 1 0x40 = _
+  rw [setRc_Vw]; rfl
+
+/-- **`lean_dec_ref` at the pending-copy fixture** (its root at `1`):
+an `.ok` outcome, through the deletion. -/
+theorem outcome_copy_decRef {rd : ByteReader} (hV : DropGlobal.V.WF .aarch64_va48 rd) :
+    ∃ V' rd', DecRef 0x400 DropGlobal.V rd (.ok (V', rd')) :=
+  (DropGlobal.pre hV).exists_decRef
 
 /-! ## Each premise is needed -/
 
