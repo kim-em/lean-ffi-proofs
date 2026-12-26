@@ -812,7 +812,7 @@ pop and the test leave all three. -/
 theorem label_effects {rd : ByteReader} (hV : Va.WF A rd) :
     (m₂ rd).L = (m₁ rd).L ++ [.stale 0x400 0x40] ∧
       (m₃ rd).L = (m₂ rd).L ++ [.skippedDrop 0x80, .stale 0x400 0x80] ∧
-      (m₄ rd).L = (m₃ rd).L ∧ (m₄ rd).V = (m₃ rd).V ∧
+      (m₄ rd).L = (m₃ rd).L ∧ (m₄ rd).V = (m₃ rd).V ∧ (m₄ rd).D = (m₃ rd).D ∧
       (m₆ rd).V.heap.rcOf 0xC0 = (m₅ rd).V.heap.rcOf 0xC0 + 1 ∧
       (m₉ rd).D = 0x100 :: (m₈ rd).D ∧
       (m₁₀ rd).V.heap 0x400 = none ∧ (m₁₀ rd).D = (m₉ rd).D.erase 0x400 ∧
@@ -821,13 +821,13 @@ theorem label_effects {rd : ByteReader} (hV : Va.WF A rd) :
   obtain ⟨_, hS, hF, hC, -, hCm, -, -, hFin, hFr, hP, -, -⟩ := runMT hV
   obtain ⟨-, -, -, -, -, hLS, -⟩ := hS.effect
   obtain ⟨-, -, -, -, -, hLF, -⟩ := hF.effect
-  obtain ⟨-, -, -, hVC, -, hLC, -⟩ := hC.effect
+  obtain ⟨-, -, -, hVC, hDC, hLC, -⟩ := hC.effect
   obtain ⟨-, -, -, hVCm, -, -, -⟩ := hCm.effect
   obtain ⟨-, -, -, -, hDFin, -, -⟩ := hFin.effect
   obtain ⟨-, -, -, hVFr, hDFr, hLFr, -⟩ := hFr.effect
   obtain ⟨-, -, -, hVP, hDP, hLP, -⟩ := hP.effect
-  simp only [σ] at hLS hLF hVC hLC hVCm hDFin hVFr hDFr hLFr hVP hDP hLP
-  refine ⟨?_, ?_, hLC, hVC, ?_, hDFin, ?_, hDFr, hLFr, hVP, hDP, hLP⟩
+  simp only [σ] at hLS hLF hVC hDC hLC hVCm hDFin hVFr hDFr hLFr hVP hDP hLP
+  refine ⟨?_, ?_, hLC, hVC, hDC, ?_, hDFin, ?_, hDFr, hLFr, hVP, hDP, hLP⟩
   · rw [hLS]; rfl
   · rw [hLF]; rfl
   · rw [hVCm]; rfl
