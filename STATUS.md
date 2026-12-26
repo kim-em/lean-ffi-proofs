@@ -5044,15 +5044,19 @@ and its exit are on main.
             `OwnDelRunOnly.eq_final_quiet`, `eq_final`'s statement, its
             ledger through `DelWalk.quiet_ledger` and the off-support frame,
             its other fields from `OwnDelRunOnly.frame_disc`;
-            `OwnDelLoop.ledgerInv`'s step at its effect alone
-            (`DelLedgerInv.step`), its statement unchanged; a hand-off that is
+            `OwnDelLoop.ledgerInv`'s step factored out as
+            `DelLedgerInv.step`, with the label's effect as its transition
+            premise given the run and ledger invariants before it, the
+            statement of `OwnDelLoop.ledgerInv` unchanged; a hand-off that is
             not quiet, and frees an object the landing keeps.
           - open: the bytes; the rich positive fixture, with another
             thread's edge while a support object holds its entry lifetime;
             another thread's edge changing a lifetime reborn at a reused
             address; an own-only deletion with a skipped child, its
-            `skippedDrop` rows; the hand-off in order 1, the survivors'
-            disagreement.
+            `skippedDrop` rows; the hand-off with the call committing first
+            (`DelAccountHandoff1`), where `0x100` survives the landing but
+            is freed by the other thread in the window, so the exit's entry
+            at `0x100` is not the landing's.
     - DEL-TASK-DEACTIVATE (Interference): a deletion reaching a task, which
       `lean_del_core_other` deactivates (`deactivate_task`,
       object.cpp:417-419, which can drop a completed task's value and

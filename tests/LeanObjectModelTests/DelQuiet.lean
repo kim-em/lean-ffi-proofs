@@ -263,8 +263,9 @@ theorem not_result (rd : ByteReader) {F : List Nat} {HA : LeanHeap}
 
 /-- **The hand-off against its landing**: every premise of `DelWalk.quiet`
 but `QuietCount` holds (the split start, the walk to the exit, the drop's
-domain, the landing's deletion), the run is not quiet on the landing's
-support, and the quiet corollary's conclusion fails there. -/
+domain, the landing's deletion; `(σ (m₀ rd)).g.V` is `Va` by definition),
+the landing keeps `0x100`, the run is not quiet on the landing's support,
+and the quiet corollary's conclusion fails there. -/
 theorem handoff_not_quiet {rd : ByteReader} (hV : Va.WF A rd) :
     OwnDelStart A tid 0x400 (single 0x400) (fun _ => 0) (σ (m₀ rd)) (σ (m₁ rd)) ∧
     DelWalk A [] (fun _ => False) (fun _ => False) tid (fun _ => 0) true 0 (σ (m₁ rd)) (trRest rd)
