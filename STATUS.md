@@ -4973,11 +4973,13 @@ and its exit are on main.
           entry's count over any interval, frees and reuse included, and
           the count of an object present at every cut of an interval,
           changed by the sum of the edges' charges (a label's own delta,
-          another thread's actual change); where the global invariant reads
-          the count at both ends, its reading minus that sum for a
+          another thread's actual change); where `rawCount` reads the heap
+          count at both ends, its reading minus that sum for a
           multi-threaded count (`AccountAt.counts_raw`), that sum for a
           single-threaded one (`AccountAt.counts_raw_pos`), and in general
-          the counts' magnitudes (`AccountAt.counts_raw_abs`). At
+          the counts' magnitudes (`AccountAt.counts_raw_abs`); this is the
+          global invariant's reading only off the deletion set
+          (`GlobalCount`), not for a claimed child. At
           the exit the frees are the root followed by the activations.
           Labels are fixed by the pre-state and the run (`label_unique`),
           and a step's effect is the label's (`DelStepAt.effect`);
@@ -4986,23 +4988,31 @@ and its exit are on main.
           heap-presence identity), with no premise that an address is not
           reused; that a `some → some` entry is one object is the trusted
           reading of the step definitions, which `EnvStepX.no_replace`
-          supports at the endpoints: for another thread's step, an object
-          kept allocator-backed or its change private to one
-          thread. Tests (`tests/LeanObjectModelTests/DelAccount.lean`), on
-          runs reached from an entry: the cursor at three consecutive equal
+          supports at the endpoints alone: for another thread's step, each
+          surviving object kept allocator-backed, or each heap change at an
+          absent address or an object exclusive to one thread (no allocation
+          history, no byte frame). Tests
+          (`tests/LeanObjectModelTests/DelAccount.lean`), the three-run and
+          reuse windows from an open release reached from an entry, the
+          hand-off windows from a constructed cut at an open release with
+          the cut invariant: the cursor at three consecutive equal
           empty runs, the call's in the middle, where another thread's
           erase of the first or the last run gives one trace two spines
           (`del a 0` and `del a 1`), through `SeqRD.window_acct` from the
-          open release, so the account holds over both erased spines; an
-          address freed by the call and reused by another thread's
-          allocation and adoption within the window, where the
-          address-based statement fails and the lifetime one holds; a
+          open release, so the account holds over both erased spines, the
+          cut invariant at `del a 0` and at `del a 1` at the cut before the
+          exit and at `idle` at the exit; an address freed by the call and
+          reused by another thread's allocation, header initialization and
+          adoption within the window, where the address-based statement
+          fails, the lifetime one holds and the account's `freeOnce`
+          separates the two lifetimes; a
           retirement as a death; the hand-off in both orders through
           `SeqRD.window_acct` (another thread drops first: the call claims,
           activates and frees the child; the call commits first: the commit
           is charged and the child, freed by the other thread's own run, is
           not in the call's frees); counts at the sticky count, in signed,
-          byte and raw form; the per-label effects.
+          byte and raw form, with the range and the test's observed count;
+          the per-label effects.
         - DEL-CMP-QUIET (open; owner: DEL-INTERLEAVED): the quiet corollary
           on the support the call's frees reach, by projections, with
           `OwnDelRunOnly.eq_final` re-derived at an env-free window and its

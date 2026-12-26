@@ -10,7 +10,7 @@ import LeanObjectModelTests.DelPhase
 # Tests for `DelAccount`: the account of the call's split deletion
 
 - **Three equal runs, two spines** (`spines_differ`, `spines_erase_eq`,
-  `account_three`, `account_three_read`): from `OwnDelSeq`'s cut after the
+  `window_three`, `account_three`, `three_cuts`, `account_three_read`): from `OwnDelSeq`'s cut after the
   call's start on `Y`, reached from entry (`DelPhaseEntry.cutE₃`, the cut
   invariant at the open release),
   the call frees `Y`; another thread starts `Z`'s deletion (a push, the
@@ -21,7 +21,10 @@ import LeanObjectModelTests.DelPhase
   the call then exits at its cursor. The two walks over this one trace have
   different spines, equal once erased; `SeqRD.window_acct` on the trace from
   the open release gives the cut invariant at every cut, so `AccountAt`
-  holds over both erased spines at every cut, the exit's included.
+  holds over both erased spines at every cut, the exit's included; at the
+  cut before the exit the cut invariant holds at both cursors, `del a 0`
+  and `del a 1` (`SeqRD.phase` on the two sequencings), and at the exit at
+  `idle`.
 - **A free, then a reuse of the address** (`address_reused`,
   `address_statement_fails`, `lifetime_statement`, `free_charged`,
   `lifetimes_two`, `account_reuse`): from the same cut, the call frees `Y` at `0x40`;
@@ -52,8 +55,9 @@ import LeanObjectModelTests.DelPhase
 - **Counts at the sticky count** (`sticky_counts`): on the same run, from
   the call's test of `0xC0` to its commit, the split increment's landing
   charges `-1` and the commit `+1`; the count word at the commit's cut is
-  `rcBytes LEAN_RC_STICKY_DROP`, and in the global invariant's reading the
-  landing is one reference more, the commit one fewer.
+  `rcBytes LEAN_RC_STICKY_DROP`, in range, the test's observed count the
+  count at its cut, and in `rawCount` the landing is one reference more,
+  the commit one fewer.
 - **Per-label effects** (`label_effects`): `OwnDelLoop.effect` at
   `OwnDelRun.runMT`'s loop steps, the frozen skip's `skippedDrop` included.
 - **The hand-off, order 1** (`DelAccountHandoff1`: `acctM₁`, `handoff1`):
@@ -319,17 +323,19 @@ theorem ob_trY (rd : ByteReader) :
     (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
   rw [← e₀] at h; rw [← e₁, cut_monoY rd _ b h] at h₁; cases h₁
 
-/-- **The account holds on both spines** (`SeqRD.window_acct` from the open
-release reached from entry, `cutE₃`, so the cut invariant holds at every cut;
-`DelWalk.erase_eq` pins the window's spine to either): at every cut of the
-three-run trace, the exit's included, `AccountAt` holds over the erased
-`spErase0`, and so over the erased `spErase2`; before the exit the call's run
-is at some index (`0` along `spErase0`, `1` along `spErase2` after the outer
-finish), and at the exit it is drained. -/
-theorem account_three {rd : ByteReader} (hV : V₀.WF A rd) :
-    ∀ k ≤ 5, AccountAt (σ₄ rd) (trThree rd) 0x40 (spErase0.map DelEdge.erase) k ∧
-      AccountAt (σ₄ rd) (trThree rd) 0x40 (spErase2.map DelEdge.erase) k := by
-  obtain ⟨-, hr, d, tr₁, tr₂, sp, etr, hw, hend, -, -, -, hacc, -⟩ :=
+/-- **The window on the three-run trace** (`SeqRD.window_acct` from the
+open release reached from entry, `cutE₃`; `DelWalk.erase_eq` pins the
+window's spine to `spErase0` once erased): the account at every cut, the
+exit's included, over the erased `spErase0`; the cut invariant at the cut
+before the exit at the phase `del 0x40` at the window's cursor; and at the
+exit at `idle`. -/
+theorem window_three {rd : ByteReader} (hV : V₀.WF A rd) :
+    (∀ k ≤ 5, AccountAt (σ₄ rd) (trThree rd) 0x40 (spErase0.map DelEdge.erase) k) ∧
+      (∃ (i : Nat) (E W : List Nat),
+        PhaseCut A (fun _ => False) (fun _ => False) tid (fun _ => 0) E W (.del 0x40 i) (τ₈ rd)) ∧
+      ∃ E W : List Nat,
+        PhaseCut A (fun _ => False) (fun _ => False) tid (fun _ => 0) E W (.base .idle) (τ₉ rd) := by
+  obtain ⟨-, hr, d, tr₁, tr₂, sp, etr, hw, hend, -, hdel, hidle, hacc, -⟩ :=
     SeqRD.window_acct (Ψ := []) (Q₀ := fun _ => False) (Q := fun _ => False) (P := fun _ => False)
       (W := []) (seqY₀ rd hV) (seqY₁ rd hV) (fun _ h => h) (fun _ h => h.elim) (fun _ => [])
       (fun pre post c' p' u₁ _ _ e _ => ob_trY rd pre post c' p' u₁ e)
@@ -342,11 +348,98 @@ theorem account_three {rd : ByteReader} (hV : V₀.WF A rd) :
     · rw [etr] at w0; exact hw.done_prefix hd w0 hr hr
   subst h₂
   rw [List.append_nil] at etr; subst etr
-  obtain ⟨-, hsp⟩ := hw.erase_eq w0 hr hr
-  intro k hk
+  obtain ⟨hd, hsp⟩ := hw.erase_eq w0 hr hr
+  have hf4 : ∀ e ∈ sp.take 4, e.isFinish = false := by
+    intro e he
+    have he' : e.erase ∈ (spErase0.map DelEdge.erase).take 4 := by
+      rw [← hsp, ← List.map_take]; exact List.mem_map_of_mem he
+    rw [← DelEdge.isFinish_erase]
+    revert he'; generalize e.erase = e'; intro he'; revert e'; decide
+  refine ⟨fun k hk => ?_, ⟨_, _, _, hdel 4 hf4⟩, ⟨_, _, hidle hd⟩⟩
   have hA := hacc k (by simpa [trThree] using hk)
-  rw [hsp] at hA
-  exact ⟨hA, spines_erase_eq ▸ hA⟩
+  rwa [hsp] at hA
+
+/-- **The account holds on both spines**: at every cut of the three-run
+trace, the exit's included, `AccountAt` holds over the erased `spErase0`,
+and so over the erased `spErase2`. -/
+theorem account_three {rd : ByteReader} (hV : V₀.WF A rd) :
+    ∀ k ≤ 5, AccountAt (σ₄ rd) (trThree rd) 0x40 (spErase0.map DelEdge.erase) k ∧
+      AccountAt (σ₄ rd) (trThree rd) 0x40 (spErase2.map DelEdge.erase) k := fun k hk =>
+  ⟨(window_three hV).1 k hk, spines_erase_eq ▸ (window_three hV).1 k hk⟩
+
+/-- The trace's first four steps: to the cut before the exit. -/
+def trP (rd : ByteReader) : List RunStep := (trThree rd).take 4
+
+/-- **To the cut before the exit, reading the outer finish as the erase of
+run `0`** (`SeqRD`): the call's run at `0`. -/
+theorem seqP₀ (rd : ByteReader) (hV : V₀.WF A rd) :
+    SeqRD A [] (fun _ => False) (fun _ => False) (fun _ => False) tid (fun _ => 0)
+      (GRunS.endW [] (σ₃ rd) [stY rd]) (.del 0x40 0) (σ₄ rd) (trP rd) (.del 0x40 0) :=
+  .own (.inr (.inr (.inl ⟨0x40, 0, _, rfl, rfl, rfl, rfl, freeY rd hV⟩)))
+    (fun _ h => by simp [σ₄] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ₄] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ₄] at hw) <|
+  .env (envStartZ₅ rd hV) (.inr ⟨.push, 0x40, 0, 1, rfl, rfl,
+      rf _ _ rfl rfl rfl rfl (by simp [σ₅, e]) (by simp [τ₆, e]), ⟨_, rfl⟩, rfl⟩) <|
+  .env (envFreeZ₆ rd hV) (.inr ⟨.touch 0, 0x40, 1, 1, rfl, rfl,
+      rf _ _ rfl rfl rfl rfl (by simp [τ₆, e]) (by simp [τ₇, e]), ⟨by simp [τ₆], e, rfl⟩, rfl⟩) <|
+  .env (envFinOuter rd) (.inr ⟨.erase 0, 0x40, 1, 0, rfl, rfl,
+      rf _ _ rfl rfl rfl rfl (by simp [τ₇, e]) (by simp [τ₈, e]), ⟨rfl, rfl⟩, rfl⟩) <|
+  .done _ _ _
+
+/-- **And reading it as the erase of run `2`**: the call's run at `1`. -/
+theorem seqP₁ (rd : ByteReader) (hV : V₀.WF A rd) :
+    SeqRD A [] (fun _ => False) (fun _ => False) (fun _ => False) tid (fun _ => 0)
+      (GRunS.endW [] (σ₃ rd) [stY rd]) (.del 0x40 0) (σ₄ rd) (trP rd) (.del 0x40 1) :=
+  .own (.inr (.inr (.inl ⟨0x40, 0, _, rfl, rfl, rfl, rfl, freeY rd hV⟩)))
+    (fun _ h => by simp [σ₄] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ₄] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ₄] at hw) <|
+  .env (envStartZ₅ rd hV) (.inr ⟨.push, 0x40, 0, 1, rfl, rfl,
+      rf _ _ rfl rfl rfl rfl (by simp [σ₅, e]) (by simp [τ₆, e]), ⟨_, rfl⟩, rfl⟩) <|
+  .env (envFreeZ₆ rd hV) (.inr ⟨.touch 0, 0x40, 1, 1, rfl, rfl,
+      rf _ _ rfl rfl rfl rfl (by simp [τ₆, e]) (by simp [τ₇, e]), ⟨by simp [τ₆], e, rfl⟩, rfl⟩) <|
+  .env (envFinOuter rd) (.inr ⟨.erase 2, 0x40, 1, 1, rfl, rfl,
+      rf _ _ rfl rfl rfl rfl (by simp [τ₇, e]) (by simp [τ₈, e]), ⟨rfl, rfl⟩, rfl⟩) <|
+  .done _ _ _
+
+/-- The cut invariant at the cut before the exit, from either sequencing
+(`SeqRD.phase` from the open release, `cutE₃`). -/
+theorem cut_before_exit {rd : ByteReader} (hV : V₀.WF A rd) {i : Nat}
+    (hp : SeqRD A [] (fun _ => False) (fun _ => False) (fun _ => False) tid (fun _ => 0)
+      (GRunS.endW [] (σ₃ rd) [stY rd]) (.del 0x40 0) (σ₄ rd) (trP rd) (.del 0x40 i)) :
+    PhaseCut A (fun _ => False) (fun _ => False) tid (fun _ => 0) []
+      (GRunS.endW [] (σ₃ rd) (stY rd :: trP rd)) (.del 0x40 i) (τ₈ rd) := by
+  have hF : SeqRD A [] (fun _ => False) (fun _ => False) (fun _ => False) tid (fun _ => 0) []
+      (.base (.rel 0x40 (-1) false)) (σ₃ rd) (stY rd :: trP rd) (.del 0x40 i) :=
+    (GRunS.SeqOn.append_iff (tr₁ := [stY rd])).mpr ⟨_, seqY₀ rd hV, hp⟩
+  have ext : ∀ {pre post : List RunStep} {x : RunStep}, stY rd :: trP rd = pre ++ x :: post →
+      trY rd = pre ++ x :: (post ++ (trThree rd).drop 4) := by
+    intro pre post x e
+    rw [show trY rd = (stY rd :: trP rd) ++ (trThree rd).drop 4 from rfl, e, List.append_assoc,
+      List.cons_append]
+  exact SeqRD.phase hF (fun _ h => h) (fun _ h => h.elim) (fun _ => [])
+    (fun pre post c' p' u₁ _ _ e _ => ob_trY rd pre _ c' p' u₁ (ext e))
+    (fun _ _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl)
+    (by have := cutE₃ hV; rwa [endW_E] at this)
+
+/-- **The cut invariant at both cursors and at `idle`**: at the cut before
+the exit, with three equal runs, the cut invariant holds at `del 0x40 0`
+(the outer finish read as the erase of run `0`) and at `del 0x40 1` (as
+the erase of run `2`), so `RecordOKAt`, `RunPublic` and `RunBytes` hold at
+both cursors; at the exit it holds at `idle` (`window_three`). -/
+theorem three_cuts {rd : ByteReader} (hV : V₀.WF A rd) :
+    PhaseCut A (fun _ => False) (fun _ => False) tid (fun _ => 0) []
+        (GRunS.endW [] (σ₃ rd) (stY rd :: trP rd)) (.del 0x40 0) (τ₈ rd) ∧
+      PhaseCut A (fun _ => False) (fun _ => False) tid (fun _ => 0) []
+        (GRunS.endW [] (σ₃ rd) (stY rd :: trP rd)) (.del 0x40 1) (τ₈ rd) ∧
+      (∃ r, (τ₈ rd).g.dels[0]? = some r ∧ RunPublic (τ₈ rd).g r) ∧
+      (∃ r, (τ₈ rd).g.dels[1]? = some r ∧ RunPublic (τ₈ rd).g r) ∧
+      ∃ E W : List Nat,
+        PhaseCut A (fun _ => False) (fun _ => False) tid (fun _ => 0) E W (.base .idle) (τ₉ rd) := by
+  have c₀ := cut_before_exit hV (seqP₀ rd hV)
+  have c₁ := cut_before_exit hV (seqP₁ rd hV)
+  obtain ⟨r₀, h₀, p₀, -⟩ := c₀.2.2.2.2.2.2
+  obtain ⟨r₁, h₁, p₁, -⟩ := c₁.2.2.2.2.2.2
+  exact ⟨c₀, c₁, ⟨r₀, h₀, p₀⟩, ⟨r₁, h₁, p₁⟩, (window_three hV).2.2⟩
 
 /-- **Non-vacuous at the exit and before it**: the account at the last
 cut before the exit puts the call's run at some index, and at the exit
@@ -1010,16 +1103,21 @@ of its edges' charges: the test's `0`, the other thread's passed test's
 `0`, its landing's `-1` (`LEAN_RC_STICKY_DROP + 1` to
 `LEAN_RC_STICKY_DROP`), and the commit's own `+1`, back to
 `LEAN_RC_STICKY_DROP + 1`. In `m_rc` (`AccountAt.countWord`), the count
-word of `0xC0` at the commit's cut is `rcBytes LEAN_RC_STICKY_DROP`; in the
-global invariant's reading (`AccountAt.counts_raw`), the landing is one
-reference more and the commit one fewer. -/
+at the commit's cut is in the 32-bit range and the count word of `0xC0`
+there is `rcBytes LEAN_RC_STICKY_DROP`; the call's test observed
+`LEAN_RC_STICKY_DROP + 1`, the count at its cut (`AccountAt.observed`); in
+`rawCount` (`AccountAt.counts_raw`, the invariant's reading, `0xC0` being
+off the deletion set), the landing is one reference more and the commit
+one fewer. -/
 theorem sticky_counts {rd : ByteReader} (hV : Va.WF A rd) :
     rcAt (σ (m₁ rd)) (trRest rd) 0xC0 6 - rcAt (σ (m₁ rd)) (trRest rd) 0xC0 2 =
         ((List.range' 2 (6 - 2)).map (edgeDelta (σ (m₁ rd)) (trRest rd) (spM.map DelEdge.erase) 0xC0)).sum ∧
       (List.range' 2 (6 - 2)).map (edgeDelta (σ (m₁ rd)) (trRest rd) (spM.map DelEdge.erase) 0xC0) =
         [0, 0, -1, 1] ∧
       rcAt (σ (m₁ rd)) (trRest rd) 0xC0 5 = SD ∧
+      RcRange (rcAt (σ (m₁ rd)) (trRest rd) 0xC0 5) ∧
       BytesAt (cutAt (σ (m₁ rd)) (trRest rd) 5).g.rd 0xC0 (rcBytes SD) ∧
+      rcAt (σ (m₁ rd)) (trRest rd) 0xC0 2 = SD1 ∧
       ∃ n₄ n₅ n₆ : Nat, rawCount (rcAt (σ (m₁ rd)) (trRest rd) 0xC0 4) = some n₄ ∧
         rawCount (rcAt (σ (m₁ rd)) (trRest rd) 0xC0 5) = some n₅ ∧
         rawCount (rcAt (σ (m₁ rd)) (trRest rd) 0xC0 6) = some n₆ ∧
@@ -1037,13 +1135,15 @@ theorem sticky_counts {rd : ByteReader} (hV : Va.WF A rd) :
     rw [h₅]; exact rawCount_neg (by decide) (by decide)
   have r₆ : rawCount (rcAt (σ (m₁ rd)) (trRest rd) 0xC0 6) = some (-SD1).toNat := by
     rw [h₆]; exact rawCount_neg (by decide) (by decide)
-  refine ⟨((acctM hV).2.2 6 (by decide)).counts 2 (by decide) 0xC0 hp, ?_, h₅, ?_,
-    _, _, _, r₄, r₅, r₆, ?_, ?_⟩
+  have hcw := ((acctM hV).2.2 6 (by decide)).countWord 5 0 0xC0 (.commit 0 tid 0x400 2 0xC0)
+    (by decide) rfl rfl
+  refine ⟨((acctM hV).2.2 6 (by decide)).counts 2 (by decide) 0xC0 hp, ?_, h₅, hcw.1, ?_,
+    ((acctM hV).2.2 6 (by decide)).observed 2 0 0xC0 SD1 (.check 0 tid 0x400 2 0xC0 SD1)
+      (by decide) rfl rfl, _, _, _, r₄, r₅, r₆, ?_, ?_⟩
   · simp only [List.range', List.map_cons, List.map_nil, edgeDelta]
     rfl
-  · have := ((acctM hV).2.2 6 (by decide)).countWord 5 0 0xC0 (.commit 0 tid 0x400 2 0xC0) (by decide)
-      rfl rfl
-    rw [h₅] at this; exact this.2
+  · have := hcw.2
+    rw [h₅] at this; exact this
   · have := ((acctM hV).2.2 5 (by decide)).counts_raw (m := 4) (by decide)
       (fun n h₁ h₂ => hp n (by omega) (by omega)) (by rw [h₄]; decide) (by rw [h₅]; decide) r₄ r₅
     rw [this]; rfl

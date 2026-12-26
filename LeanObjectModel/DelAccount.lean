@@ -188,12 +188,14 @@ theorem OwnDelLoop.effect {tid i : Nat} {act : DelAct} {s s₁ : RunState}
 
 /-! ## No step replaces a present object -/
 
-/-- **Another thread's step keeps a surviving object's allocation, or its
-change is private to one thread** (not trusted): either every object present
+/-- **Another thread's step keeps a surviving object allocator-backed, or
+its heap changes are at absent addresses or exclusive objects** (not
+trusted), at the step's endpoints alone: either every object present
 before and after the step and allocator-backed before is allocator-backed
 after (`GState.BackingKept`), or the step is an `assumed` one whose blocks
 are kept and each of whose heap changes is at an absent address or at an
-object exclusive to the stepping thread (`GlobalExclusive`).
+object exclusive to the stepping thread (`GlobalExclusive`). Neither is an
+allocation history, and the second says nothing of byte changes.
 
 What "allocator-backed after" pins (`AllocBacked`): for a body `array`,
 `sarray`, `string`, `closure`, or `sealed` of a kind other than `.thunk` and
@@ -447,7 +449,8 @@ theorem SeqRD.walk {φₑ : PhaseRD} {a : Nat} :
       ∃ (d : Bool) (tr₁ tr₂ : List RunStep) (sp : List DelEdge), tr = tr₁ ++ tr₂ ∧
         DelWalk A Ψ Q P tid hf d i s tr₁ sp ∧
         ((d = false ∧ tr₂ = []) ∨
-          (d = true ∧ ∃ W', SeqRD A Ψ Q₀ Q P tid hf W' (.base .idle) (RunStep.last s tr₁) tr₂ φₑ)) ∧
+          (d = true ∧ SeqRD A Ψ Q₀ Q P tid hf (GRunS.endW W s tr₁) (.base .idle) (RunStep.last s tr₁)
+            tr₂ φₑ)) ∧
         (∀ k, (∀ e ∈ sp.take k, e.isFinish = false) →
           SeqRD A Ψ Q₀ Q P tid hf W (.del a i) s (tr₁.take k) (.del a (cursorOf i (sp.take k)))) ∧
         (d = true → SeqRD A Ψ Q₀ Q P tid hf W (.del a i) s tr₁ (.base .idle))
@@ -484,7 +487,7 @@ theorem SeqRD.walk {φₑ : PhaseRD} {a : Nat} :
         have := hpre k fun e he => hk e (List.mem_cons_of_mem _ he)
         exact (GRunS.SeqOn.append_iff (tr₁ := [⟨true, c, p, s₁⟩])).mpr ⟨_, hh, this⟩
     · cases rest₀
-      refine ⟨true, [⟨true, c, p, s₁⟩], tr, [.finish i], rfl, .finish hfin, .inr ⟨rfl, _, hrest⟩,
+      refine ⟨true, [⟨true, c, p, s₁⟩], tr, [.finish i], rfl, .finish hfin, .inr ⟨rfl, hrest⟩,
         fun k hk => ?_, fun _ => hh⟩
       cases k with
       | zero => exact .done _ _ _
@@ -1664,7 +1667,7 @@ theorem CountWordAt.rcOf_range {V : AllocView} {rd : ByteReader} {c : Nat}
   obtain ⟨o, ho, -, hr, -, -⟩ := h
   simpa [LeanHeap.rcOf, ho] using hr
 
-/-- The global invariant's reading of a multi-threaded count: its magnitude. -/
+/-- `rawCount` of a multi-threaded count: its magnitude. -/
 theorem rawCount_some_neg {rc : Int} {n : Nat} (h : rc < 0) (hn : rawCount rc = some n) :
     (n : Int) = -rc := by
   have h₀ : ¬ 0 < rc := by omega
@@ -1674,14 +1677,14 @@ theorem rawCount_some_neg {rc : Int} {n : Nat} (h : rc < 0) (hn : rawCount rc = 
   · cases hn; omega
   · cases hn
 
-/-- The global invariant's reading of a single-threaded count: itself. -/
+/-- `rawCount` of a single-threaded count: itself. -/
 theorem rawCount_some_pos {rc : Int} {n : Nat} (h : 0 < rc) (hn : rawCount rc = some n) :
     (n : Int) = rc := by
   unfold rawCount at hn
   simp only [h, ite_true, Option.some.injEq] at hn
   subst hn; omega
 
-/-- Any count the global invariant reads is read as its magnitude. -/
+/-- Any count `rawCount` reads is read as its magnitude. -/
 theorem rawCount_some_natAbs {rc : Int} {n : Nat} (hn : rawCount rc = some n) :
     (n : Int) = rc.natAbs := by
   by_cases h : 0 < rc
@@ -1732,7 +1735,7 @@ clause in terms of the erased spine and the cuts alone:
   each test's observed count is the count at its cut; from any earlier cut, the
   count of a present object and the ledger count of any row changed by the
   edges' charges, the own ones exact (`AccountAt.counts_raw`: the same in
-  the global invariant's reading of a multi-threaded count; `counts_raw_pos`,
+  `rawCount` of a multi-threaded count, the invariant's reading off `D`; `counts_raw_pos`,
   `counts_raw_abs`: of a single-threaded one, and in general). -/
 structure AccountAt (s : RunState) (tr : List RunStep) (a : Nat) (es : List DelEdge) (k : Nat) :
     Prop where
@@ -1951,9 +1954,13 @@ theorem DelWalk.account {d : Bool} {i a : Nat} {s : RunState} {tr : List RunStep
     rw [this, edgeLDelta_erase_fun]
 
 /-- **The counts in the raw form** (not trusted): where a present
-object's count is multi-threaded at both ends of an interval, the global
-invariant's reading of it (`rawCount`, the references) changes by minus the
-edges' charges: each own commit one reference fewer. -/
+object's count is multi-threaded at both ends of an interval, `rawCount` of
+it (the references the count stands for) changes by minus the edges'
+charges: each own commit one reference fewer. This is arithmetic on the
+model's heap count: the global invariant counts an object's references by
+`rawCount` only off the deletion set (`GlobalCount`), so for an object on
+`D` (a claimed child, whose header the worklist's link holds) it is not the
+invariant's reading. -/
 theorem AccountAt.counts_raw {s : RunState} {tr : List RunStep} {a : Nat} {es : List DelEdge}
     {k : Nat} (hA : AccountAt s tr a es k) {m x nm nk : Nat} (hm : m ≤ k)
     (hp : ∀ n, m ≤ n → n ≤ k → ((cutAt s tr n).g.V.heap x).isSome)
@@ -1965,8 +1972,9 @@ theorem AccountAt.counts_raw {s : RunState} {tr : List RunStep} {a : Nat} {es : 
   omega
 
 /-- **The counts in the raw form, single-threaded** (not trusted): where a
-present object's count is single-threaded at both ends of an interval, the
-global invariant's reading of it changes by the edges' charges. -/
+present object's count is single-threaded at both ends of an interval,
+`rawCount` of it changes by the edges' charges (the invariant's reading off
+the deletion set, as for `counts_raw`). -/
 theorem AccountAt.counts_raw_pos {s : RunState} {tr : List RunStep} {a : Nat} {es : List DelEdge}
     {k : Nat} (hA : AccountAt s tr a es k) {m x nm nk : Nat} (hm : m ≤ k)
     (hp : ∀ n, m ≤ n → n ≤ k → ((cutAt s tr n).g.V.heap x).isSome)
@@ -1977,9 +1985,10 @@ theorem AccountAt.counts_raw_pos {s : RunState} {tr : List RunStep} {a : Nat} {e
   rw [rawCount_some_pos hpk hrk, rawCount_some_pos hpm hrm]
   omega
 
-/-- **The counts in the raw form, in general** (not trusted): wherever the
-global invariant reads a present object's count at both ends of an
-interval, its readings are the counts' magnitudes, and the counts differ by
+/-- **The counts in the raw form, in general** (not trusted): wherever
+`rawCount` reads a present object's count at both ends of an interval (the
+invariant's reading off the deletion set, as for `counts_raw`), its
+readings are the counts' magnitudes, and the counts differ by
 the edges' charges. Across a change of sign the readings' difference is
 that of the magnitudes, not a sum of the charges: the call's own charges
 keep the sign (`plainLive` from above `1`, `commit` from below `-1`), so
@@ -2064,7 +2073,8 @@ theorem SeqRD.window_acct {W : List Nat} {a : Nat} {rcT : Int} {temp : Bool} {s 
       ∃ (d : Bool) (tr₁ tr₂ : List RunStep) (sp : List DelEdge), tr = tr₁ ++ tr₂ ∧
         DelWalk A Ψ Q P tid hf d 0 s₁ tr₁ sp ∧
         ((d = false ∧ tr₂ = []) ∨
-          (d = true ∧ ∃ W', SeqRD A Ψ Q₀ Q P tid hf W' (.base .idle) (RunStep.last s₁ tr₁) tr₂ φₑ)) ∧
+          (d = true ∧ SeqRD A Ψ Q₀ Q P tid hf (GRunS.endW W s (⟨true, c, p, s₁⟩ :: tr₁)) (.base .idle)
+            (RunStep.last s₁ tr₁) tr₂ φₑ)) ∧
         (∀ k ≤ tr₁.length, ∃ E W φ, PhaseCut A Q P tid hf E W φ (cutAt s₁ tr₁ k)) ∧
         (∀ k, (∀ e ∈ sp.take k, e.isFinish = false) →
           PhaseCut A Q P tid hf (Ex (⟨true, c, p, s₁⟩ :: tr₁.take k))
