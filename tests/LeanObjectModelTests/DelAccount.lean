@@ -349,8 +349,8 @@ theorem account_three {rd : ByteReader} (hV : V₀.WF A rd) :
 cut before the exit puts the call's run at some index, and at the exit
 cut drains it; the one free is `Y`'s, at its full slot count `0`. -/
 theorem account_three_read {rd : ByteReader} (hV : V₀.WF A rd) :
-    (∃ j, (cutAt (σ₄ rd) (trThree rd) 4).g.dels[j]? = some ⟨none, [], none⟩) ∧
-      runOf ⟨some (0x40, 0), [], none⟩ ((spErase2.map DelEdge.erase).take 5) = ⟨none, [], none⟩ ∧
+    (∃ j : Nat, (cutAt (σ₄ rd) (trThree rd) 4).g.dels[j]? = some e) ∧
+      runOf ⟨some (0x40, 0), [], none⟩ ((spErase2.map DelEdge.erase).take 5) = e ∧
       ∃ o : Obj, (cutAt (σ₄ rd) (trThree rd) 0).g.V.heap 0x40 = some o ∧
         (runOf ⟨some (0x40, 0), [], none⟩ ((spErase2.map DelEdge.erase).take 0)).active =
           some (0x40, (delRefs o.2).length) := by
