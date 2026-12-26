@@ -756,6 +756,12 @@ LedgerClean
   DelAct.activates?
   DelAct.freeOf?
   DelAct.claims?
+  DelAct.lands?
+  DelAct.checks?
+  DelAct.discharges?
+  DelRun.scannedSlots
+  freedSlots
+  expandSlots
   DelAct.rcDelta
   rcAt
   edgeDelta
@@ -763,6 +769,7 @@ LedgerClean
   lcAt
   DelAct.lDelta
   edgeLDelta
+  DelAct.reads?
   AccountAt
   # OPSPLIT 3, OP3-6a's proof devices and headroomAt's ledger premise, EpisodeReplay.lean
   EpisodeReplay.SpendInv

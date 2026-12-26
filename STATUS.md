@@ -4944,7 +4944,7 @@ and its exit are on main.
           boundary told apart by the cursor, the add at
           `LEAN_RC_STICKY_DROP` after another thread's split increment, and
           the commit's byte region.
-        - DEL-CMP-ACCOUNT (in progress; owner: DEL-INTERLEAVED): exact accounting
+        - DEL-CMP-ACCOUNT (done; owner: DEL-INTERLEAVED): exact accounting
           over the window, by source snapshot, slot event and allocation
           lifetime (`LeanObjectModel/DelAccount.lean`, none of it trusted).
           `SeqRD.window_acct`: from an open release whose first edge is the
@@ -4952,16 +4952,24 @@ and its exit are on main.
           splits into a walk of the call's deletion (`DelWalk`: its loop
           labels, exit and the other threads' edits with their cursors, its
           spine) and a remainder from `idle`; the cut invariant holds at
-          every cut, and the account (`AccountAt`) at every cut before the
-          exit, over the spine with cursor indices erased: the call's run,
-          its labels' guards, frees in activation order and claims a
-          permutation of the queued and activated, the run's nodes present
+          every cut, and the account (`AccountAt`) at every cut, the exit's
+          included, over the spine with cursor indices erased: before the
+          exit the call's run, after it the drained run; its labels'
+          guards, each landing (`commit`, `finalMT`) the label right after
+          the check by its thread at its source, slot and child, frees in
+          activation order and claims a permutation of the queued and
+          activated, the discharged slots each freed source's slots in
+          order followed by the active source's prefix, each free at a
+          present source at its full slot count; the run's nodes present
           and on the deletion set, the active and queued slots' children
           pinned (present, off the deletion set), each node's body kept,
           lifetimes along a pinned slot kept, no lifetime freed twice, each
-          free at a source whose `stale` entries are its references, and
-          each count and ledger entry's change the sum of its edges'
-          charges (a label's own delta, another thread's actual change). At
+          free at a source whose `stale` entries are its references; each
+          count a label reads its `m_rc` word's bytes at its cut
+          (`DelWalk.count_bytes`), and each count and ledger entry's change
+          the sum of its edges' charges (a label's own delta, another
+          thread's actual change), and in the global invariant's reading of
+          a multi-threaded count minus that sum (`AccountAt.counts_raw`). At
           the exit the frees are the root followed by the activations.
           Labels are fixed by the pre-state and the run (`label_unique`),
           and a step's effect is the label's (`DelStepAt.effect`);
@@ -4974,15 +4982,17 @@ and its exit are on main.
           runs reached from an entry: the cursor at three consecutive equal
           empty runs, the call's in the middle, where another thread's
           erase of the first or the last run gives one trace two spines
-          (`del a 0` and `del a 1`) with equal erased accounts; an address
-          freed by the call and reused by another thread's allocation and
-          adoption within the window, where the address-based statement
-          fails and the lifetime one holds; a retirement as a death; the
-          hand-off in both orders through `SeqRD.window_acct` (another
-          thread drops first: the call claims, activates and frees the
-          child; the call commits first: the commit is charged and the
-          child, freed by the other thread's own run, is not in the call's
-          frees); counts at the sticky count; the per-label effects.
+          (`del a 0` and `del a 1`), through `SeqRD.window_acct` from the
+          open release, so the account holds over both erased spines; an
+          address freed by the call and reused by another thread's
+          allocation and adoption within the window, where the
+          address-based statement fails and the lifetime one holds; a
+          retirement as a death; the hand-off in both orders through
+          `SeqRD.window_acct` (another thread drops first: the call claims,
+          activates and frees the child; the call commits first: the commit
+          is charged and the child, freed by the other thread's own run, is
+          not in the call's frees); counts at the sticky count, in signed,
+          byte and raw form; the per-label effects.
         - DEL-CMP-QUIET (open; owner: DEL-INTERLEAVED): the quiet corollary
           on the support the call's frees reach, by projections, with
           `OwnDelRunOnly.eq_final` re-derived at an env-free window and its

@@ -13,7 +13,13 @@ Not trusted (docs/TRUST.md, *Not trusted*): projections of the merged step
 relation and of a run's cuts, and lemmas over them; no definition of a step
 or a run changed.
 
-DRAFT: first part only (labels determined by the pre-state; lifetimes).
+Along a trace through one window of the call's split deletion, the call's
+own steps and the other threads' form a spine (`DelWalk`), unique once its
+run indices are erased (`DelWalk.erase_eq`). The account at each cut
+(`AccountAt`) is read off the erased spine and the cuts; it holds at every
+cut of the walk (`DelWalk.account`), and the window theorem
+(`SeqRD.window_acct`) gives the walk, the cut invariant at its cuts and the
+account from a `SeqRD` trace whose first edge is the start.
 -/
 
 @[expose] public section
@@ -528,14 +534,17 @@ theorem DelWalk.erase_eq {d d' : Bool} {i i' : Nat} {s : RunState} {tr : List Ru
 /-! ## The structure of the account: activations, frees and claims -/
 
 /-- What a loop label asks of the run it acts on: a discharge or a check at
-the active slot, a free of the active source with no record open, a pop of
-the worklist's head with no source active. -/
+the active slot, with no record open, or a landing (`commit`, `finalMT`) at
+the active slot, with the record open by its thread on its child; a free of
+the active source with no record open; a pop of the worklist's head with no
+source active. A start or an exit is no loop label: it meets no guard. -/
 def DelAct.Guard : DelAct → DelRun → Prop
   | .plainLive _ _ a k _, r | .finalST _ _ a k _, r | .skip _ _ a k _ _, r
-  | .check _ _ a k _ _, r | .commit _ _ a k _, r | .finalMT _ _ a k _, r => r.active = some (a, k)
+  | .check _ _ a k _ _, r => r.active = some (a, k) ∧ r.rel = none
+  | .commit _ t a k w, r | .finalMT _ t a k w, r => r.active = some (a, k) ∧ r.rel = some (t, w)
   | .free _ _ a, r => (∃ k, r.active = some (a, k)) ∧ r.rel = none
   | .pop _ _ t, r => r.active = none ∧ r.todo.head? = some t
-  | .start .., _ | .finish .., _ => True
+  | .start .., _ | .finish .., _ => False
 
 /-- A loop step's label meets its guard at the run it acts on. -/
 theorem DelStepAt.guard {act : DelAct} {c : Nat → Nat} {s s₁ : GState} {r : DelRun}
@@ -544,9 +553,9 @@ theorem DelStepAt.guard {act : DelAct} {c : Nat → Nat} {s s₁ : GState} {r : 
   cases h with
   | start => simp [DelAct.isLoop] at hl
   | finish => simp [DelAct.isLoop] at hl
-  | plainLive hr' ha | finalST hr' ha | skip hr' ha | check hr' ha | commit hr' ha
-  | finalMT hr' ha =>
-    simp only [DelAct.idx] at hr; rw [hr] at hr'; cases hr'; exact ha
+  | plainLive hr' ha hrel | finalST hr' ha hrel | skip hr' ha hrel | check hr' ha hrel
+  | commit hr' ha hrel | finalMT hr' ha hrel =>
+    simp only [DelAct.idx] at hr; rw [hr] at hr'; cases hr'; exact ⟨ha, hrel⟩
   | free hr' ha hrel =>
     simp only [DelAct.idx] at hr; rw [hr] at hr'; cases hr'; exact ⟨⟨_, ha⟩, hrel⟩
   | pop hr' ha _ ht =>
@@ -623,10 +632,10 @@ theorem Guarded.activation_order {r : DelRun} {l : List DelAct} (h : Guarded r l
       simp only [List.filterMap_cons, DelAct.activates?, DelAct.freeOf?, runAfterActs,
         List.foldl_cons, DelAct.runAfter] at ih ⊢
     all_goals first
+      | exact hg.elim
       | exact ih
-      | (simpa [hg] using ih)
+      | (obtain ⟨hg, -⟩ := hg; simpa [hg] using ih)
       | (obtain ⟨⟨k, hk⟩, -⟩ := hg; simpa [hk] using ih)
-      | (obtain ⟨ha, -⟩ := hg; simpa [ha] using ih)
 
 /-- **Claims are the worklist and the activations** (not trusted): along
 guarded labels, the children they claim followed by the worklist at the
@@ -655,6 +664,114 @@ theorem Guarded.of_append {r : DelRun} {l₁ l₂ : List DelAct} (h : Guarded r 
   induction l₁ generalizing r with
   | nil => exact .nil
   | cons act l ih => cases h with | cons hg h => exact .cons hg (ih h)
+
+/-- The landing a label makes: its thread, source, slot and child. -/
+def DelAct.lands? : DelAct → Option (Nat × Nat × Nat × Nat)
+  | .commit _ t a k w | .finalMT _ t a k w => some (t, a, k, w)
+  | _ => none
+
+/-- The check a label opens: its thread, source, slot and child. -/
+def DelAct.checks? : DelAct → Option (Nat × Nat × Nat × Nat)
+  | .check _ t a k w _ => some (t, a, k, w)
+  | _ => none
+
+/-- **Each landing is paired with the check before it** (not trusted):
+along guarded labels, a landing (`commit`, `finalMT`) at label `j` is
+either the first label, the run then having the record open on its child at
+its slot, or the label right after the check by its thread at the same
+source, slot and child. -/
+theorem Guarded.paired {r : DelRun} {l : List DelAct} (h : Guarded r l) :
+    ∀ (j t a k w : Nat), (l[j]?.bind DelAct.lands?) = some (t, a, k, w) →
+      (j = 0 ∧ r.active = some (a, k) ∧ r.rel = some (t, w)) ∨
+        ∃ j', j = j' + 1 ∧ (l[j']?.bind DelAct.checks?) = some (t, a, k, w) := by
+  induction h with
+  | nil => intro j t a k w hx; simp at hx
+  | @cons r act l hg _ ih =>
+    intro j t a k w hx
+    cases j with
+    | zero =>
+      refine .inl ⟨rfl, ?_⟩
+      simp only [List.getElem?_cons_zero, Option.bind_some] at hx
+      cases act <;> simp only [DelAct.lands?, reduceCtorEq] at hx
+      all_goals (simp only [Option.some.injEq, Prod.mk.injEq] at hx
+                 obtain ⟨rfl, rfl, rfl, rfl⟩ := hx; exact hg)
+    | succ j =>
+      simp only [List.getElem?_cons_succ] at hx
+      rcases ih j t a k w hx with ⟨rfl, hact, hrel⟩ | ⟨j', rfl, hj'⟩
+      · refine .inr ⟨0, rfl, ?_⟩
+        simp only [List.getElem?_cons_zero, Option.bind_some]
+        cases act <;> simp only [DelAct.Guard] at hg <;>
+          simp only [DelAct.runAfter, reduceCtorEq] at hact hrel
+        all_goals first
+          | exact hg.elim
+          | (simp only [Option.some.injEq, Prod.mk.injEq] at hrel
+             obtain ⟨rfl, rfl⟩ := hrel
+             rw [hg.1] at hact
+             simp only [Option.some.injEq, Prod.mk.injEq] at hact
+             obtain ⟨rfl, rfl⟩ := hact
+             rfl)
+      · exact .inr ⟨j' + 1, rfl, by simpa using hj'⟩
+
+/-- `Guarded.paired` from a run with no record open: every landing is right
+after its check. -/
+theorem Guarded.paired_of_none {r : DelRun} {l : List DelAct} (h : Guarded r l) (hr : r.rel = none) :
+    ∀ (j t a k w : Nat), (l[j]?.bind DelAct.lands?) = some (t, a, k, w) →
+      ∃ j', j = j' + 1 ∧ (l[j']?.bind DelAct.checks?) = some (t, a, k, w) := by
+  intro j t a k w hx
+  rcases h.paired j t a k w hx with ⟨-, -, hrel⟩ | h'
+  · rw [hr] at hrel; cases hrel
+  · exact h'
+
+/-- The slot a label discharges: its source and slot. -/
+def DelAct.discharges? : DelAct → Option (Nat × Nat)
+  | .plainLive _ _ a k _ | .finalST _ _ a k _ | .skip _ _ a k _ _ | .commit _ _ a k _
+  | .finalMT _ _ a k _ => some (a, k)
+  | _ => none
+
+/-- The slots the run's active source has discharged: its slots below the
+active one. -/
+def DelRun.scannedSlots (r : DelRun) : List (Nat × Nat) :=
+  match r.active with
+  | some (a, k) => (List.range k).map fun j => (a, j)
+  | none => []
+
+/-- The source and slot count of each free along a label sequence: the run's
+active source and slot at the free. -/
+def freedSlots : DelRun → List DelAct → List (Nat × Nat)
+  | _, [] => []
+  | r, act :: l => (if act.freeOf?.isSome then r.active.toList else []) ++ freedSlots (act.runAfter r) l
+
+/-- Each source's slots below a count, in order. -/
+def expandSlots (l : List (Nat × Nat)) : List (Nat × Nat) :=
+  l.flatMap fun p => (List.range p.2).map fun j => (p.1, j)
+
+/-- **The discharges are the freed sources' slots then the active prefix**
+(not trusted): along guarded labels, the slots already discharged
+at the start followed by those the labels discharge are, in order, each
+freed source's slots below its slot at the free, followed by the active
+source's slots below its active one at the end. -/
+theorem Guarded.slots {r : DelRun} {l : List DelAct} (h : Guarded r l) :
+    r.scannedSlots ++ l.filterMap DelAct.discharges? =
+      expandSlots (freedSlots r l) ++ (runAfterActs r l).scannedSlots := by
+  induction h with
+  | nil => simp [freedSlots, expandSlots, runAfterActs]
+  | @cons r act l hg _ ih =>
+    have step : r.scannedSlots ++ act.discharges?.toList =
+        expandSlots (if act.freeOf?.isSome then r.active.toList else []) ++
+          (act.runAfter r).scannedSlots := by
+      cases act <;> simp only [DelAct.Guard] at hg
+      case free => obtain ⟨⟨k, ha⟩, -⟩ := hg; simp [DelRun.scannedSlots, DelAct.runAfter,
+        DelAct.discharges?, DelAct.freeOf?, expandSlots, ha]
+      case pop => obtain ⟨ha, -⟩ := hg; simp [DelRun.scannedSlots, DelAct.runAfter,
+        DelAct.discharges?, DelAct.freeOf?, expandSlots, ha]
+      all_goals obtain ⟨ha, -⟩ := hg; simp [DelRun.scannedSlots, DelAct.runAfter,
+        DelAct.discharges?, DelAct.freeOf?, expandSlots, ha, List.range_succ]
+    have hf : (act :: l).filterMap DelAct.discharges? =
+        act.discharges?.toList ++ l.filterMap DelAct.discharges? := by
+      cases hd : act.discharges? <;> simp [hd]
+    have hrun : runAfterActs r (act :: l) = runAfterActs (act.runAfter r) l := rfl
+    rw [hf, hrun, freedSlots, ← List.append_assoc, step, List.append_assoc, ih]
+    simp [expandSlots, List.flatMap_append]
 
 theorem spineActs_take_append_drop (sp : List DelEdge) (k : Nat) :
     spineActs (sp.take k) ++ spineActs (sp.drop k) = spineActs sp := by
@@ -764,7 +881,7 @@ theorem OwnDelLoop.body_keep {i : Nat} {act : DelAct} {s s₁ : RunState} {x : N
   | _ => simp only [DelAct.viewAfter] at ho'; rw [ho] at ho'; cases ho'; rfl
 
 /-- **A node of the call's run keeps its body while it stays one** (not
-trusted; Codex D's snapshot): along a walk from a run `r` whose node `x`
+trusted; the snapshot): along a walk from a run `r` whose node `x`
 has the body `o.2`, given the cut invariant at every cut, at every cut `k`
 before the exit up to which `x` has been a node of the call's run
 throughout, `x` is present with the same body. So a source's references
@@ -827,7 +944,7 @@ theorem DelWalk.body_stable {d : Bool} {i : Nat} {s : RunState} {tr : List RunSt
 /-! ## Pinned targets: an undischarged slot's child is present -/
 
 /-- **An unscanned slot of the active source holds a present child off `D`**
-(not trusted; Codex D's pin): at a cut with the cut invariant, the run's
+(not trusted; the pin): at a cut with the cut invariant, the run's
 active source `a` at slot `k`, its slot `j ≥ k` holding `x`: `x` is present
 and not being deleted. `DelShape.active` counts exactly the scanned prefix's
 stale rows from `a`, so the slot's edge is still owning, and
@@ -851,7 +968,7 @@ theorem PhaseCut.active_slot_pinned {E W : List Nat} {φ : PhaseRD} {s : RunStat
   exact hc.1.inv.1.owning_live ho (by rw [hst x]; exact hlt)
 
 /-- **Every slot of a queued source holds a present child off `D`** (not
-trusted; Codex D's pin): a queued source has no stale row
+trusted; the pin): a queued source has no stale row
 (`DelShape.queued`), so each of its references is owning. -/
 theorem PhaseCut.queued_slot_pinned {E W : List Nat} {φ : PhaseRD} {s : RunState} {i t x : Nat}
     {r : DelRun} {o : Obj} (hc : PhaseCut A Q P tid hf E W φ s) (hr : s.g.dels[i]? = some r)
@@ -862,8 +979,8 @@ theorem PhaseCut.queued_slot_pinned {E W : List Nat} {φ : PhaseRD} {s : RunStat
   rw [delRefs_count] at hpos
   exact hc.1.inv.1.owning_live ho (by rw [h0]; exact hpos)
 
-/-- **An undischarged slot's target keeps its lifetime** (not trusted;
-Codex D): along a walk with the cut invariant at every cut, if from cut
+/-- **An undischarged slot's target keeps its lifetime** (not trusted):
+along a walk with the cut invariant at every cut, if from cut
 `m₀` to cut `m₁` (before the exit) slot `j` of source `t` holds `x` and is
 undischarged at every cut (`t` active at a slot `≤ j`, or queued), then `x`
 is present and off `D` at every such cut, and its lifetime at `m₁` is its
@@ -1037,7 +1154,7 @@ theorem DelWalk.loop_at {d : Bool} {i : Nat} {s : RunState} {tr : List RunStep}
     | succ k => simpa [cutAt, RunStep.last] using ih (by simpa using hk)
 
 /-- **The count over an interval is the own deltas and the other threads'
-changes** (not trusted; Codex F): along a walk, over cuts `m₀ … m₀ + n` at
+changes** (not trusted): along a walk, over cuts `m₀ … m₀ + n` at
 which `x` is present throughout, the count of `x` changes by the sum of
 the edges' charges: each own loop step its label's delta (`+ 1` per
 `commit` of `x`, `- 1` per `plainLive`, else `0`), each other edge its
@@ -1098,7 +1215,7 @@ theorem DelAct.lAfter_count {act : DelAct} (hn : ∀ i t a, act ≠ .free i t a)
   | skip => simp only [DelAct.lAfter, DelAct.ledgerAdds, List.count_append, Nat.add_assoc]
   | _ => simp [DelAct.lAfter, DelAct.ledgerAdds, List.count_append]
 
-/-- **A free removes one stale row per scanned slot** (not trusted; Codex G):
+/-- **A free removes one stale row per scanned slot** (not trusted):
 at a cut with the cut invariant, the call's free of `a` finds `a` present,
 every slot scanned, and as many `stale a x` rows as `a` has references to
 `x` (`DelShape.active` at the full length): the rows its scan appended,
@@ -1114,6 +1231,97 @@ theorem OwnDelLoop.free_stale {E W : List Nat} {φ : PhaseRD} {i i' t a : Nat} {
       obtain ⟨o₁, ho₁, -, hst⟩ := hc.1.deletions.active _ (List.mem_of_getElem? hr) _ _ ha
       rw [ho] at ho₁; cases ho₁
       exact ⟨_, ho, fun x => by rw [hst x, hk, List.take_length]⟩
+
+/-- The call's free finds its source present and the run active at it, at
+its full slot count. -/
+theorem OwnDelLoop.free_full {i i' t a : Nat} {s s₁ : RunState} {r : DelRun}
+    (hl : OwnDelLoop A tid i (.free i' t a) s s₁) (hr : s.g.dels[i]? = some r) :
+    ∃ o, s.g.V.heap a = some o ∧ r.active = some (a, (delRefs o.2).length) := by
+  cases hl with
+  | step at_ _ _ d _ =>
+    simp only [DelAct.idx] at at_; subst at_
+    generalize (fun _ : Nat => (0 : Nat)) = c₀ at d
+    cases d with
+    | free hr' ha _ ho hk =>
+      rw [hr] at hr'; cases hr'
+      exact ⟨_, ho, by rw [ha, hk]⟩
+
+/-- **A free edge frees a fully scanned source** (not trusted): at
+a free edge `m` of a walk, the freed source is present at cut `m` and the
+spine's run there is active at it, at its full slot count. -/
+theorem DelWalk.free_full {d : Bool} {i : Nat} {s : RunState} {tr : List RunStep}
+    {sp : List DelEdge} (h : DelWalk A Ψ Q P tid hf d i s tr sp) {r : DelRun}
+    (hr : s.g.dels[i]? = some r) :
+    ∀ {m j i' t a : Nat}, sp[m]? = some (.loop j (.free i' t a)) →
+      ∃ o, (cutAt s tr m).g.V.heap a = some o ∧
+        (runOf r (sp.take m)).active = some (a, (delRefs o.2).length) := by
+  induction h generalizing r with
+  | stop => intro m _ _ _ _ hm; simp at hm
+  | finish => intro m _ _ _ _ hm; cases m <;> simp at hm
+  | @loop _ i act _ _ s s₁ _ _ hl _ ih =>
+    intro m _ _ _ _ hm
+    cases m with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq, DelEdge.loop.injEq] at hm
+      obtain ⟨rfl, rfl⟩ := hm
+      simpa [cutAt, runOf, RunStep.last] using hl.free_full hr
+    | succ m =>
+      obtain ⟨r', hr', hdl, -⟩ := hl.effect
+      rw [hr] at hr'; cases hr'
+      have hlt : i < s.g.dels.length := (List.getElem?_eq_some_iff.mp hr).1
+      have := ih (r := act.runAfter r) (by rw [hdl, List.getElem?_set_self hlt]) (by simpa using hm)
+      simpa [cutAt, runOf, DelEdge.runStep, RunStep.last] using this
+  | env _ _ happ hc _ ih =>
+    intro m _ _ _ _ hm
+    cases m with
+    | zero => simp at hm
+    | succ m =>
+      have := ih (DelsEdit.cursor_run hr happ hc) (by simpa using hm)
+      simpa [cutAt, runOf, DelEdge.runStep, RunStep.last] using this
+
+/-- **After the exit the run is drained** (not trusted): once a
+walk's spine prefix contains the exit, its fold from the first run is the
+drained run, no source active, the worklist empty, no record open: the run
+the exit erased. -/
+theorem DelWalk.finish_run {d : Bool} {i : Nat} {s : RunState} {tr : List RunStep}
+    {sp : List DelEdge} (h : DelWalk A Ψ Q P tid hf d i s tr sp) {r : DelRun}
+    (hr : s.g.dels[i]? = some r) :
+    ∀ k, (∃ e ∈ sp.take k, e.isFinish = true) → runOf r (sp.take k) = ⟨none, [], none⟩ := by
+  induction h generalizing r with
+  | stop => intro k ⟨e, he, _⟩; simp at he
+  | finish hfin =>
+    intro k ⟨e, he, _⟩
+    cases k with
+    | zero => simp at he
+    | succ k =>
+      cases hfin with
+      | finish d _ =>
+        generalize (fun _ : Nat => (0 : Nat)) = c₀ at d
+        cases d with
+        | finish hr' => rw [hr] at hr'; cases hr'; simp [runOf, DelEdge.runStep]
+  | @loop _ i act _ _ s s₁ _ _ hl _ ih =>
+    intro k ⟨e, he, hfe⟩
+    cases k with
+    | zero => simp at he
+    | succ k =>
+      obtain ⟨r', hr', hdl, -⟩ := hl.effect
+      rw [hr] at hr'; cases hr'
+      have hlt : i < s.g.dels.length := (List.getElem?_eq_some_iff.mp hr).1
+      simp only [List.take_succ_cons, List.mem_cons] at he
+      rcases he with rfl | he
+      · simp [DelEdge.isFinish] at hfe
+      · have := ih (r := act.runAfter r) (by rw [hdl, List.getElem?_set_self hlt]) k ⟨e, he, hfe⟩
+        simpa [runOf, DelEdge.runStep] using this
+  | env _ _ happ hc _ ih =>
+    intro k ⟨e, he, hfe⟩
+    cases k with
+    | zero => simp at he
+    | succ k =>
+      simp only [List.take_succ_cons, List.mem_cons] at he
+      rcases he with rfl | he
+      · simp [DelEdge.isFinish] at hfe
+      · have := ih (DelsEdit.cursor_run hr happ hc) k ⟨e, he, hfe⟩
+        simpa [runOf, DelEdge.runStep] using this
 
 /-- The ledger count of `y` at cut `k`. -/
 def lcAt (s : RunState) (tr : List RunStep) (y : InFlight) (k : Nat) : Nat :=
@@ -1143,7 +1351,7 @@ def edgeLDelta (s : RunState) (tr : List RunStep) (sp : List DelEdge) (y : InFli
   | _ => (lcAt s tr y (k + 1) : Int) - lcAt s tr y k
 
 /-- **The ledger over an interval is the own edits and the other threads'
-changes** (not trusted; Codex G): along a walk, the count of any ledger row
+changes** (not trusted): along a walk, the count of any ledger row
 `y` changes over cuts `m₀ … m₀ + n` by the edges' charges: each own
 discharge its appended rows, each own free the removal of `y` when sourced
 at the freed object, each other edge its actual change. No removed row's
@@ -1302,6 +1510,98 @@ theorem DelWalk.drop {d : Bool} {i : Nat} {s : RunState} {tr : List RunStep} {sp
       have := ih m (fun e he => hm e (List.mem_cons_of_mem _ he))
       simpa [cutAt, RunStep.last, cursorOf, DelEdge.cursorStep] using this
 
+/-- **A walk to the exit is no proper prefix** (not trusted): a walk that
+reaches the exit is not the proper prefix of another walk's trace from a
+cursor holding the same run (the exit's step is no loop step at that run,
+and each step's label is the pre-state's). -/
+theorem DelWalk.done_prefix {d : Bool} {i : Nat}
+    {s : RunState} {tr₁ : List RunStep} {sp : List DelEdge}
+    (h : DelWalk A Ψ Q P tid hf d i s tr₁ sp) (hd : d = true) :
+    ∀ {i' : Nat} {d' : Bool} {tr₂ : List RunStep} {sp' : List DelEdge} {r : DelRun},
+      DelWalk A Ψ Q P tid hf d' i' s (tr₁ ++ tr₂) sp' → s.g.dels[i]? = some r →
+      s.g.dels[i']? = some r → tr₂ = [] := by
+  induction h with
+  | stop => cases hd
+  | finish hfin =>
+    intro i' d' tr₂ sp' r h' hr hr'
+    simp only [List.cons_append, List.nil_append] at h'
+    cases h' with
+    | finish => rfl
+    | loop hl' _ => exact (hfin.not_loop hl' (by rw [hr, hr'])).elim
+  | @loop _ i act _ _ s s₁ _ _ hl _ ih =>
+    intro i' d' tr₂ sp' r h' hr hr'
+    simp only [List.cons_append] at h'
+    generalize htr : _ ++ tr₂ = t at h'
+    cases h' with
+    | finish hfin' =>
+      exact (hfin'.not_loop hl (by rw [hr, hr'])).elim
+    | @loop _ _ act' _ _ _ _ _ _ hl' hw' =>
+      subst htr
+      have he := hl.label_unique_run hl' (by rw [hr, hr'])
+      obtain ⟨r₁, hr₁, hdl, -⟩ := hl.effect
+      obtain ⟨r₂, hr₂, hdl', -⟩ := hl'.effect
+      rw [hr] at hr₁; cases hr₁
+      rw [hr'] at hr₂; cases hr₂
+      have hlt : i < s.g.dels.length := (List.getElem?_eq_some_iff.mp hr).1
+      have hlt' : i' < s.g.dels.length := (List.getElem?_eq_some_iff.mp hr').1
+      exact ih hd hw' (r := act.runAfter r) (by rw [hdl, List.getElem?_set_self hlt])
+        (by rw [hdl', List.getElem?_set_self hlt', ← runAfter_eraseIdx act', ← he, runAfter_eraseIdx])
+  | env _ _ happ hc _ ih =>
+    intro i' d' tr₂ sp' r h' hr hr'
+    simp only [List.cons_append] at h'
+    generalize htr : _ ++ tr₂ = t at h'
+    cases h' with
+    | env _ _ happ' hc' hw' =>
+      subst htr
+      exact ih hd hw' (DelsEdit.cursor_run hr happ hc) (DelsEdit.cursor_run hr' happ' hc')
+
+/-! ## The counts in `m_rc` -/
+
+/-- The child a label reads the count of: each discharge's and each check's. -/
+def DelAct.reads? : DelAct → Option Nat
+  | .plainLive _ _ _ _ w | .finalST _ _ _ _ w | .skip _ _ _ _ w _ | .check _ _ _ _ w _
+  | .commit _ _ _ _ w | .finalMT _ _ _ _ w => some w
+  | _ => none
+
+theorem DelAct.reads?_eraseIdx (act : DelAct) : act.eraseIdx.reads? = act.reads? := by
+  cases act <;> rfl
+
+/-- **The signed count is the `m_rc` word** (not trusted): where the count
+word of `c` is laid, its four bytes are `rcBytes` of the count `rcOf`
+reads, the 32-bit two's complement `m_rc` holds. -/
+theorem CountWordAt.rcOf_bytes {V : AllocView} {rd : ByteReader} {c : Nat}
+    (h : CountWordAt A V rd c) : BytesAt rd c (rcBytes (V.heap.rcOf c)) := by
+  obtain ⟨o, ho, -, -, hb, -⟩ := h
+  simpa [LeanHeap.rcOf, ho] using hb
+
+/-- A loop step reading a child's count has the child's count word laid. -/
+theorem OwnDelLoop.count_word {i : Nat} {act : DelAct} {s s₁ : RunState} {w : Nat}
+    (h : OwnDelLoop A tid i act s s₁) (hw : act.reads? = some w) : CountWordAt A s.g.V s.g.rd w := by
+  cases h with
+  | step _ _ _ d _ =>
+    generalize (fun _ : Nat => (0 : Nat)) = c₀ at d
+    cases d <;> simp only [DelAct.reads?, reduceCtorEq, Option.some.injEq] at hw
+    all_goals (subst hw; assumption)
+
+/-- **The count of every child the call reads is its `m_rc` word** (not
+trusted): at a loop edge `m` of a walk whose label reads the count
+of `w`, the bytes of `w`'s count word at cut `m` are `rcBytes (rcAt … w m)`. -/
+theorem DelWalk.count_bytes {d : Bool} {i : Nat} {s : RunState} {tr : List RunStep}
+    {sp : List DelEdge} (h : DelWalk A Ψ Q P tid hf d i s tr sp) {m j w : Nat} {act : DelAct}
+    (hm : sp[m]? = some (.loop j act)) (hw : act.reads? = some w) :
+    BytesAt (cutAt s tr m).g.rd w (rcBytes (rcAt s tr w m)) :=
+  ((h.loop_at hm).count_word hw).rcOf_bytes
+
+/-- The global invariant's reading of a multi-threaded count: its magnitude. -/
+theorem rawCount_some_neg {rc : Int} {n : Nat} (h : rc < 0) (hn : rawCount rc = some n) :
+    (n : Int) = -rc := by
+  have h₀ : ¬ 0 < rc := by omega
+  unfold rawCount at hn
+  simp only [h₀, ite_false] at hn
+  split at hn
+  · cases hn; omega
+  · cases hn
+
 /-! ## The account at a cut -/
 
 theorem DelEdge.erase_eq_free {e : DelEdge} {t a : Nat} (h : e.erase = .loop 0 (.free 0 t a)) :
@@ -1316,23 +1616,36 @@ DEL-CMP-ACCOUNT): over a trace from the start's cut `s` and an erased spine
 `es`, with the root `a`, everything the account states at cut `k`, each
 clause in terms of the erased spine and the cuts alone:
 
-- `run`: the call's run, at some index, is the spine's fold from the
-  start's run;
-- `guarded`, `order`, `claims` (Codex E): every label met its guard; the root
+- `run`, `drained`: before the exit, the call's run, at some
+  index, is the spine's fold from the start's run; once the exit is in the
+  prefix, the fold is the drained run, which the exit erased;
+- `guarded`, `order`, `claims`: every label met its guard; the root
   then the activated sources are the freed ones then the active one; the
   claims are, up to order, the worklist and the activations;
-- `nodes`, `activePin`, `queuedPin`, `body`, `lifetime` (Codex D): the run's
+- `paired`: each landing (`commit`, `finalMT`) is the label right
+  after the check by its thread at its source, slot and child;
+- `slots`, `freeFull`: the discharged slots are, in order, each
+  freed source's slots below its slot at the free, then the active source's
+  below its active one; each free is of a present source at its full slot
+  count;
+- `nodes`, `activePin`, `queuedPin`, `body`, `lifetime`: the run's
   nodes are on `D` and present; each undischarged slot's child is present
   and off `D`; a node's body is kept from any earlier cut since which it has
-  stayed a node; an undischarged slot's child keeps one lifetime;
+  stayed a node; an undischarged slot's child keeps one lifetime (after the
+  exit these hold with no node left);
 - `freeOnce`: a free's lifetime is no later charge's at its address;
-- `freeStale` (Codex G): each free removed one stale row per scanned slot;
-- `counts` (Codex F), `ledger` (Codex G): from any earlier cut, the count of
-  a present object and the ledger count of any row changed by the edges'
-  charges, the own ones exact. -/
+- `freeStale`: each free removed one stale row per scanned slot;
+- `countWord`, `counts`, `ledger`: each count a label
+  reads is the `m_rc` word's bytes at its cut; from any earlier cut, the
+  count of a present object and the ledger count of any row changed by the
+  edges' charges, the own ones exact (`AccountAt.counts_raw`: the same in
+  the global invariant's reading of a multi-threaded count). -/
 structure AccountAt (s : RunState) (tr : List RunStep) (a : Nat) (es : List DelEdge) (k : Nat) :
     Prop where
-  run : ∃ j : Nat, (cutAt s tr k).g.dels[j]? = some (runOf ⟨some (a, 0), [], none⟩ (es.take k))
+  run : (∀ e ∈ es.take k, e.isFinish = false) →
+    ∃ j : Nat, (cutAt s tr k).g.dels[j]? = some (runOf ⟨some (a, 0), [], none⟩ (es.take k))
+  drained : (∃ e ∈ es.take k, e.isFinish = true) →
+    runOf ⟨some (a, 0), [], none⟩ (es.take k) = ⟨none, [], none⟩
   guarded : Guarded ⟨some (a, 0), [], none⟩ (spineActs (es.take k))
   order : a :: (spineActs (es.take k)).filterMap DelAct.activates? =
     (spineActs (es.take k)).filterMap DelAct.freeOf? ++
@@ -1340,6 +1653,11 @@ structure AccountAt (s : RunState) (tr : List RunStep) (a : Nat) (es : List DelE
   claims : ((spineActs (es.take k)).filterMap DelAct.claims?).Perm
     ((runOf ⟨some (a, 0), [], none⟩ (es.take k)).todo ++
       (spineActs (es.take k)).filterMap DelAct.activates?)
+  paired : ∀ (j t a' kk w : Nat), ((spineActs (es.take k))[j]?.bind DelAct.lands?) = some (t, a', kk, w) →
+    ∃ j', j = j' + 1 ∧ ((spineActs (es.take k))[j']?.bind DelAct.checks?) = some (t, a', kk, w)
+  slots : (spineActs (es.take k)).filterMap DelAct.discharges? =
+    expandSlots (freedSlots ⟨some (a, 0), [], none⟩ (spineActs (es.take k))) ++
+      (runOf ⟨some (a, 0), [], none⟩ (es.take k)).scannedSlots
   nodes : ∀ x ∈ (runOf ⟨some (a, 0), [], none⟩ (es.take k)).nodes,
     x ∈ (cutAt s tr k).g.D ∧ ∃ o, (cutAt s tr k).g.V.heap x = some o
   activePin : ∀ (t kk j x : Nat) (o : Obj), (runOf ⟨some (a, 0), [], none⟩ (es.take k)).active = some (t, kk) →
@@ -1362,34 +1680,55 @@ structure AccountAt (s : RunState) (tr : List RunStep) (a : Nat) (es : List DelE
   freeStale : ∀ m t' a' : Nat, m < k → es[m]? = some (DelEdge.loop 0 (.free 0 t' a')) →
     ∃ o : Obj, (cutAt s tr m).g.V.heap a' = some o ∧
       ∀ x, (cutAt s tr m).g.L.count (.stale a' x) = (delRefs o.2).count x
+  freeFull : ∀ m t' a' : Nat, m < k → es[m]? = some (DelEdge.loop 0 (.free 0 t' a')) →
+    ∃ o : Obj, (cutAt s tr m).g.V.heap a' = some o ∧
+      (runOf ⟨some (a, 0), [], none⟩ (es.take m)).active = some (a', (delRefs o.2).length)
+  countWord : ∀ (m j w : Nat) (act : DelAct), m < k → es[m]? = some (DelEdge.loop j act) →
+    act.reads? = some w → BytesAt (cutAt s tr m).g.rd w (rcBytes (rcAt s tr w m))
   counts : ∀ m ≤ k, ∀ x : Nat, (∀ n, m ≤ n → n ≤ k → ((cutAt s tr n).g.V.heap x).isSome) →
     rcAt s tr x k - rcAt s tr x m = ((List.range' m (k - m)).map (edgeDelta s tr es x)).sum
   ledger : ∀ m ≤ k, ∀ y : InFlight,
     (lcAt s tr y k : Int) - lcAt s tr y m = ((List.range' m (k - m)).map (edgeLDelta s tr es y)).sum
 
-/-- **The account holds at every cut of a walk before its exit** (not
-trusted): along a walk from the start's run, given the cut invariant at
-every cut, `AccountAt` holds at every cut before the exit, over the erased
-spine. -/
+/-- **The account holds at every cut of a walk** (not trusted): along a
+walk from the start's run, given the cut invariant at every cut, `AccountAt`
+holds at every cut, the exit's included, over the erased spine. -/
 theorem DelWalk.account {d : Bool} {i a : Nat} {s : RunState} {tr : List RunStep}
     {sp : List DelEdge} (h : DelWalk A Ψ Q P tid hf d i s tr sp)
     (hr : s.g.dels[i]? = some ⟨some (a, 0), [], none⟩)
     (hc : ∀ k ≤ tr.length, ∃ E W φ, PhaseCut A Q P tid hf E W φ (cutAt s tr k)) :
-    ∀ k ≤ tr.length, (∀ e ∈ sp.take k, e.isFinish = false) →
-      AccountAt s tr a (sp.map DelEdge.erase) k := by
-  intro k hk hfin
+    ∀ k ≤ tr.length, AccountAt s tr a (sp.map DelEdge.erase) k := by
+  intro k hk
   have etake : ∀ n, (sp.map DelEdge.erase).take n = (sp.take n).map DelEdge.erase := fun n =>
     (List.map_take ..).symm
-  have hsub : ∀ n, n ≤ k → ∀ e ∈ sp.take n, e.isFinish = false := fun n hn e he => hfin e (by
-    have e' : sp.take n = (sp.take k).take n := by rw [List.take_take, Nat.min_eq_left hn]
-    rw [e'] at he; exact List.mem_of_mem_take he)
-  have hrun : ∀ n, n ≤ k → (cutAt s tr n).g.dels[cursorOf i (sp.take n)]? =
-      some (runOf ⟨some (a, 0), [], none⟩ ((sp.map DelEdge.erase).take n)) := fun n hn => by
-    rw [etake, runOf_erase]; exact h.run_at hr n (hsub n hn)
+  have hrun : (∀ e ∈ sp.take k, e.isFinish = false) → ∀ n, n ≤ k →
+      (cutAt s tr n).g.dels[cursorOf i (sp.take n)]? =
+        some (runOf ⟨some (a, 0), [], none⟩ ((sp.map DelEdge.erase).take n)) := fun hfin n hn => by
+    rw [etake, runOf_erase]
+    exact h.run_at hr n fun e he => hfin e (by
+      have e' : sp.take n = (sp.take k).take n := by rw [List.take_take, Nat.min_eq_left hn]
+      rw [e'] at he; exact List.mem_of_mem_take he)
+  have hdr : (∃ e ∈ (sp.map DelEdge.erase).take k, e.isFinish = true) →
+      runOf ⟨some (a, 0), [], none⟩ ((sp.map DelEdge.erase).take k) = ⟨none, [], none⟩ := by
+    rintro ⟨e, he, hfe⟩
+    rw [etake, List.mem_map] at he
+    obtain ⟨e', he', rfl⟩ := he
+    rw [etake, runOf_erase]
+    exact h.finish_run hr k ⟨e', he', by rwa [DelEdge.isFinish_erase] at hfe⟩
+  have hcase : (∀ e ∈ sp.take k, e.isFinish = false) ∨
+      runOf ⟨some (a, 0), [], none⟩ ((sp.map DelEdge.erase).take k) = ⟨none, [], none⟩ := by
+    refine (Classical.em _).imp id fun hn => hdr ?_
+    refine Classical.byContradiction fun hne => hn fun e he => ?_
+    cases hfe : e.isFinish
+    · rfl
+    · exact absurd ⟨e.erase, by rw [etake]; exact List.mem_map_of_mem he,
+        by rw [DelEdge.isFinish_erase]; exact hfe⟩ hne
   have hgk : Guarded ⟨some (a, 0), [], none⟩ (spineActs (sp.take k)) := by
     have := h.guarded hr
     rw [← spineActs_take_append_drop sp k] at this
     exact this.of_append
+  have hgE : Guarded ⟨some (a, 0), [], none⟩ (spineActs ((sp.map DelEdge.erase).take k)) := by
+    rw [etake, spineActs_erase]; exact hgk.eraseIdx
   obtain ⟨hord, hcl⟩ := h.order_at hr k
   have hgetm : ∀ {m t' a' : Nat}, (sp.map DelEdge.erase)[m]? = some (DelEdge.loop 0 (.free 0 t' a')) →
       ∃ j i' : Nat, sp[m]? = some (DelEdge.loop j (.free i' t' a')) := by
@@ -1401,45 +1740,71 @@ theorem DelWalk.account {d : Bool} {i a : Nat} {s : RunState} {tr : List RunStep
       rw [e] at hm
       obtain ⟨j, i', rfl⟩ := DelEdge.erase_eq_free (Option.some.inj hm)
       exact ⟨j, i', rfl⟩
-  refine ⟨⟨_, hrun k (Nat.le_refl _)⟩, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · rw [etake, spineActs_erase]; exact hgk.eraseIdx
+  refine
+    { run := ?_, drained := hdr, guarded := hgE, order := ?_, claims := ?_,
+      paired := hgE.paired_of_none rfl, slots := ?_, nodes := ?_, activePin := ?_,
+      queuedPin := ?_, body := ?_, lifetime := ?_, freeOnce := ?_, freeStale := ?_,
+      freeFull := ?_, countWord := ?_, counts := ?_, ledger := ?_ }
+  · intro hfE
+    refine ⟨_, hrun (fun e he => ?_) k (Nat.le_refl _)⟩
+    have := hfE e.erase (by rw [etake]; exact List.mem_map_of_mem he)
+    rwa [DelEdge.isFinish_erase] at this
   · rw [etake, spineActs_erase, filterMap_activates_eraseIdx, filterMap_freeOf_eraseIdx, runOf_erase]
     exact hord
   · rw [etake, spineActs_erase, filterMap_activates_eraseIdx, filterMap_claims_eraseIdx, runOf_erase]
     exact hcl
+  · have := hgE.slots
+    have e₀ : (⟨some (a, 0), [], none⟩ : DelRun).scannedSlots = [] := rfl
+    rw [e₀, List.nil_append] at this
+    rw [runOf_eq]; exact this
   · intro x hx
-    obtain ⟨E, W, φ, hck⟩ := hc k hk
-    exact hck.node_present (hrun k (Nat.le_refl _)) hx
+    rcases hcase with hfin | hd
+    · obtain ⟨E, W, φ, hck⟩ := hc k hk
+      exact hck.node_present (hrun hfin k (Nat.le_refl _)) hx
+    · rw [hd] at hx; simp [DelRun.nodes] at hx
   · intro t kk j x o hact ho hkj hx
-    obtain ⟨E, W, φ, hck⟩ := hc k hk
-    exact hck.active_slot_pinned (hrun k (Nat.le_refl _)) hact ho hkj hx
+    rcases hcase with hfin | hd
+    · obtain ⟨E, W, φ, hck⟩ := hc k hk
+      exact hck.active_slot_pinned (hrun hfin k (Nat.le_refl _)) hact ho hkj hx
+    · rw [hd] at hact; cases hact
   · intro t ht x o ho hx
-    obtain ⟨E, W, φ, hck⟩ := hc k hk
-    exact hck.queued_slot_pinned (hrun k (Nat.le_refl _)) ht ho hx
+    rcases hcase with hfin | hd
+    · obtain ⟨E, W, φ, hck⟩ := hc k hk
+      exact hck.queued_slot_pinned (hrun hfin k (Nat.le_refl _)) ht ho hx
+    · rw [hd] at ht; simp at ht
   · intro m hm x o ho hn
-    have hw := h.drop m (hsub m hm)
-    have hrm := hrun m hm
-    rw [etake, runOf_erase] at hrm
-    have hlen : k ≤ tr.length := hk
-    obtain ⟨o', ho', hb⟩ := hw.body_stable hrm
-      (fun j hj => by
-        rw [cutAt_drop]
-        exact hc (m + j) (by simp at hj; omega))
-      ho (k - m)
-      (fun j hj => by
-        rw [runOf_take_add]
-        have := hn (m + j) (by omega) (by omega)
-        rwa [etake, runOf_erase] at this)
-      (fun e he => by
-        rw [← List.drop_take] at he
-        exact hfin e (List.mem_of_mem_drop he))
-    rw [cutAt_drop, Nat.add_sub_cancel' hm] at ho'
-    exact ⟨o', ho', hb⟩
+    rcases hcase with hfin | hd
+    · have hsub : ∀ e ∈ sp.take m, e.isFinish = false := fun e he => hfin e (by
+        have e' : sp.take m = (sp.take k).take m := by rw [List.take_take, Nat.min_eq_left hm]
+        rw [e'] at he; exact List.mem_of_mem_take he)
+      have hw := h.drop m hsub
+      have hrm := hrun hfin m hm
+      rw [etake, runOf_erase] at hrm
+      have hlen : k ≤ tr.length := hk
+      obtain ⟨o', ho', hb⟩ := hw.body_stable hrm
+        (fun j hj => by
+          rw [cutAt_drop]
+          exact hc (m + j) (by simp at hj; omega))
+        ho (k - m)
+        (fun j hj => by
+          rw [runOf_take_add]
+          have := hn (m + j) (by omega) (by omega)
+          rwa [etake, runOf_erase] at this)
+        (fun e he => by
+          rw [← List.drop_take] at he
+          exact hfin e (List.mem_of_mem_drop he))
+      rw [cutAt_drop, Nat.add_sub_cancel' hm] at ho'
+      exact ⟨o', ho', hb⟩
+    · have := hn k hm (Nat.le_refl _)
+      rw [hd] at this; simp [DelRun.nodes] at this
   · intro m hm t j x hslot
-    refine h.slot_lifetime (t := t) (j := j) hr hc hm hk hfin fun n h₀ h₁ => ?_
-    obtain ⟨o, ho, hx, hst⟩ := hslot n h₀ h₁
-    rw [etake, runOf_erase] at hst
-    exact ⟨o, ho, hx, hst⟩
+    rcases hcase with hfin | hd
+    · refine h.slot_lifetime (t := t) (j := j) hr hc hm hk hfin fun n h₀ h₁ => ?_
+      obtain ⟨o, ho, hx, hst⟩ := hslot n h₀ h₁
+      rw [etake, runOf_erase] at hst
+      exact ⟨o, ho, hx, hst⟩
+    · obtain ⟨o, -, -, hst⟩ := hslot k hm (Nat.le_refl _)
+      rw [hd] at hst; simp at hst
   · intro m k' t' a' b b' hmk hk' hm hb hb'
     obtain ⟨j, i', hsm⟩ := hgetm hm
     exact h.free_lifetimes_ne (m' := k') hmk hsm hb hb'
@@ -1447,6 +1812,24 @@ theorem DelWalk.account {d : Bool} {i a : Nat} {s : RunState} {tr : List RunStep
     obtain ⟨j, i', hsm⟩ := hgetm hm
     obtain ⟨E, W, φ, hcm⟩ := hc m (by omega)
     exact (h.loop_at hsm).free_stale hcm
+  · intro m t' a' _ hm
+    obtain ⟨j, i', hsm⟩ := hgetm hm
+    obtain ⟨o, ho, hact⟩ := h.free_full hr hsm
+    exact ⟨o, ho, by rw [etake, runOf_erase]; exact hact⟩
+  · intro m j w act _ hm hw
+    rw [List.getElem?_map] at hm
+    cases e : sp[m]? with
+    | none => rw [e] at hm; cases hm
+    | some x =>
+      rw [e] at hm
+      cases x with
+      | loop j' act' =>
+        simp only [Option.map_some, Option.some.injEq, DelEdge.erase, DelEdge.loop.injEq] at hm
+        obtain ⟨-, rfl⟩ := hm
+        rw [DelAct.reads?_eraseIdx] at hw
+        exact h.count_bytes e hw
+      | finish => simp [DelEdge.erase] at hm
+      | env => simp [DelEdge.erase] at hm
   · intro m hm x hp
     have := h.rc_interval (m₀ := m) (k - m) (fun n h₀ h₁ => hp n h₀ (by omega))
     rw [Nat.add_sub_cancel' hm] at this
@@ -1455,6 +1838,20 @@ theorem DelWalk.account {d : Bool} {i a : Nat} {s : RunState} {tr : List RunStep
     have := h.ledger_interval y m (k - m)
     rw [Nat.add_sub_cancel' hm] at this
     rw [this, edgeLDelta_erase_fun]
+
+/-- **The counts in the raw form** (not trusted): where a present
+object's count is multi-threaded at both ends of an interval, the global
+invariant's reading of it (`rawCount`, the references) changes by minus the
+edges' charges: each own commit one reference fewer. -/
+theorem AccountAt.counts_raw {s : RunState} {tr : List RunStep} {a : Nat} {es : List DelEdge}
+    {k : Nat} (hA : AccountAt s tr a es k) {m x nm nk : Nat} (hm : m ≤ k)
+    (hp : ∀ n, m ≤ n → n ≤ k → ((cutAt s tr n).g.V.heap x).isSome)
+    (hnm : rcAt s tr x m < 0) (hnk : rcAt s tr x k < 0)
+    (hrm : rawCount (rcAt s tr x m) = some nm) (hrk : rawCount (rcAt s tr x k) = some nk) :
+    (nk : Int) - nm = -((List.range' m (k - m)).map (edgeDelta s tr es x)).sum := by
+  have := hA.counts m hm x hp
+  rw [rawCount_some_neg hnk hrk, rawCount_some_neg hnm hrm]
+  omega
 
 /-- **The account depends only on the erased spine** (not trusted; the
 bare-trace corollary): two walks over one trace from cursors holding the
@@ -1484,20 +1881,23 @@ invariant at `s`. Then:
   prefix with that spine, either the whole of it without reaching the exit,
   or ending at the exit, the rest a `SeqRD` trace from `idle`;
 - the cut invariant holds at every cut of the walk;
-- the account (`AccountAt`) holds at every cut of the walk before the exit,
-  over the erased spine;
+- the account (`AccountAt`) holds at every cut of the walk, the exit's
+  included, over the erased spine;
 - at the exit, the frees are the root then each activated source, in order,
   and the claims are, up to order, the activations: none is left pending.
 
 The account's clauses come from:
-the run at every cut (`DelWalk.run_at`); the label guards
-(`DelWalk.guarded`); frees in activation order and claims as activations,
+the run at every cut before the exit (`DelWalk.run_at`) and the drained run
+after it (`DelWalk.finish_run`); the label guards (`DelWalk.guarded`), with
+each landing after its check (`Guarded.paired_of_none`) and the discharged
+slots (`Guarded.slots`, `DelWalk.free_full`); frees in activation order and claims as activations,
 at every cut and at the exit (`DelWalk.order_at`, `DelWalk.order_done`);
 the sources' bodies kept from claim to free (`DelWalk.body_stable`); an
 undischarged slot's target present, off `D` and of one lifetime throughout
 (`DelWalk.slot_lifetime`); no lifetime freed twice
 (`DelWalk.free_lifetimes_ne`); the counts and the ledger over any interval
-(`DelWalk.rc_interval`, `DelWalk.ledger_interval`, `OwnDelLoop.free_stale`);
+(`DelWalk.rc_interval`, `DelWalk.ledger_interval`, `OwnDelLoop.free_stale`),
+each read count the `m_rc` word (`DelWalk.count_bytes`);
 and the spine is unique once its indices are erased (`DelWalk.erase_eq`). -/
 theorem SeqRD.window_acct {W : List Nat} {a : Nat} {rcT : Int} {temp : Bool} {s s₁ : RunState}
     {c p : Nat → Nat} {tr : List RunStep} {φₑ : PhaseRD}
@@ -1521,8 +1921,7 @@ theorem SeqRD.window_acct {W : List Nat} {a : Nat} {rcT : Int} {temp : Bool} {s 
         ((d = false ∧ tr₂ = []) ∨
           (d = true ∧ ∃ W', SeqRD A Ψ Q₀ Q P tid hf W' (.base .idle) (RunStep.last s₁ tr₁) tr₂ φₑ)) ∧
         (∀ k ≤ tr₁.length, ∃ E W φ, PhaseCut A Q P tid hf E W φ (cutAt s₁ tr₁ k)) ∧
-        (∀ k ≤ tr₁.length, (∀ e ∈ sp.take k, e.isFinish = false) →
-          AccountAt s₁ tr₁ a (sp.map DelEdge.erase) k) ∧
+        (∀ k ≤ tr₁.length, AccountAt s₁ tr₁ a (sp.map DelEdge.erase) k) ∧
         (d = true →
           (spineActs (sp.map DelEdge.erase)).filterMap DelAct.freeOf? =
               a :: (spineActs (sp.map DelEdge.erase)).filterMap DelAct.activates? ∧
@@ -1556,7 +1955,7 @@ theorem SeqRD.window_acct {W : List Nat} {a : Nat} {rcT : Int} {temp : Bool} {s 
     obtain ⟨φₘ, -, hc⟩ := SeqRD.phase_cut hF' hQ₀ hM Ex hb hd he hcut
     exact ⟨_, _, _, hc⟩
   refine ⟨hst, hr₀, d, tr₁, tr₂, sp, htr, hw, hend, hcAll,
-    fun k hk hfk => hw.account hr₀ hcAll k hk hfk, fun hd => ?_⟩
+    fun k hk => hw.account hr₀ hcAll k hk, fun hd => ?_⟩
   subst hd
   rw [spineActs_erase, filterMap_activates_eraseIdx, filterMap_freeOf_eraseIdx,
     filterMap_claims_eraseIdx]

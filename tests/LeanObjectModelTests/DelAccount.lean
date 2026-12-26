@@ -10,15 +10,18 @@ import LeanObjectModelTests.DelPhase
 # Tests for `DelAccount`: the account of the call's split deletion
 
 - **Three equal runs, two spines** (`spines_differ`, `spines_erase_eq`,
-  `account_three`): from `OwnDelSeq`'s cut after the call's start on `Y`,
+  `account_three`, `account_three_read`): from `OwnDelSeq`'s cut after the
+  call's start on `Y`, reached from entry (`DelPhaseEntry.cutE₃`, the cut
+  invariant at the open release),
   the call frees `Y`; another thread starts `Z`'s deletion (a push, the
   call's run moved to `1`) and frees `Z`, leaving three equal empty runs
   with the call's in the middle; the other thread's finish of one of the
   outer two is one merged step, which the sequencing admits as the erase of
   run `0` (the cursor moved to `0`) or of run `2` (the cursor kept at `1`);
   the call then exits at its cursor. The two walks over this one trace have
-  different spines, equal once erased, so their accounts agree at every
-  cut (`DelWalk.account_erase`).
+  different spines, equal once erased; `SeqRD.window_acct` on the trace from
+  the open release gives the cut invariant at every cut, so `AccountAt`
+  holds over both erased spines at every cut, the exit's included.
 - **A free, then a reuse of the address** (`address_reused`,
   `address_statement_fails`, `lifetime_statement`, `free_charged`,
   `lifetimes_two`): from the same cut, the call frees `Y` at `0x40`;
@@ -38,14 +41,16 @@ import LeanObjectModelTests.DelPhase
   through the pop, the popped child's free and the exit, a `SeqRD` run to
   `idle` (`seqStart`, `seqRest`) with each own step's layout obligations
   (`ob_trM`); `SeqRD.window_acct` on it, its spine pinned to the concrete
-  `spM` by `DelWalk.erase_eq` (and `walk_done_prefix`: a walk to the exit
-  is no proper prefix of another's trace). Another thread drops `0x100`
+  `spM` by `DelWalk.erase_eq` (and `DelWalk.done_prefix`: a walk to the
+  exit is no proper prefix of another's trace). Another thread drops `0x100`
   from `-2` to `-1` first, so the call's add exhausts it (`finalMT`, its one
   discharge), pops and frees it: claimed, activated, freed, the free charged
-  to `⟨0x100, 0⟩`. `AccountAt` holds at every cut before the exit.
+  to `⟨0x100, 0⟩`. `AccountAt` holds at every cut, the exit's included.
 - **Counts at the sticky count** (`sticky_counts`): on the same run, from
   the call's test of `0xC0` to its commit, the split increment's landing
-  charges `-1` and the commit `+1`.
+  charges `-1` and the commit `+1`; the count word at the commit's cut is
+  `rcBytes LEAN_RC_STICKY_DROP`, and in the global invariant's reading the
+  landing is one reference more, the commit one fewer.
 - **Per-label effects** (`label_effects`): `OwnDelLoop.effect` at
   `OwnDelRun.runMT`'s loop steps, the frozen skip's `skippedDrop` included.
 - **The hand-off, order 1** (`DelAccountHandoff1`: `acctM₁`, `handoff1`):
@@ -206,13 +211,6 @@ theorem spines_differ : spErase0 ≠ spErase2 := by decide
 /-- **And agree once erased.** -/
 theorem spines_erase_eq : spErase0.map DelEdge.erase = spErase2.map DelEdge.erase := by decide
 
-/-- **Their accounts agree at every cut** (`DelWalk.account_erase`). -/
-theorem account_three (rd : ByteReader) (hV : V₀.WF A rd) (k : Nat) :
-    AccountAt (σ₄ rd) (trThree rd) 0x40 (spErase0.map DelEdge.erase) k ↔
-      AccountAt (σ₄ rd) (trThree rd) 0x40 (spErase2.map DelEdge.erase) k :=
-  DelWalk.account_erase (walk0 (Ψ := []) (Q := fun _ => True) (P := fun _ => True) rd hV)
-    (walk2 rd hV) rfl rfl k
-
 /-- The erased-spine corollary at the walk level: both walks end at the
 exit, with equal erased spines (`DelWalk.erase_eq`), from cursors holding
 the start's run. -/
@@ -222,6 +220,145 @@ theorem erase_three (rd : ByteReader) (hV : V₀.WF A rd) :
     (walk2 rd hV) (r := ⟨some (0x40, 0), [], none⟩) rfl rfl
 
 end Three
+
+/-! ## Three equal runs, under the cut invariant -/
+
+section ThreeCut
+
+open LeanObjectModelTests.DelPhaseEntry (cutE₃ trE)
+
+
+/-- The call's start on `Y`, from the open release. -/
+def stY (rd : ByteReader) : RunStep := ⟨true, single 0x40, fun _ => 0, σ₄ rd⟩
+
+/-- The writers at the open release, reached from entry: none. -/
+theorem endW_E (rd : ByteReader) : GRunS.endW [] (σ₀ rd) (trE rd) = [] := rfl
+
+variable {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop}
+
+/-- **The start** (`SeqRD`, one step from the open release). -/
+theorem seqY₀ (rd : ByteReader) (hV : V₀.WF A rd) :
+    SeqRD A Ψ Q₀ Q P tid (fun _ => 0) [] (.base (.rel 0x40 (-1) false)) (σ₃ rd) [stY rd]
+      (.del 0x40 0) :=
+  .own (.inr (.inl ⟨0x40, -1, false, rfl, rfl, startY rd hV⟩))
+    (fun _ h => by simp [σ₃] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ₃, PendingOp.writer?] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ₃, PendingOp.writer?] at hw) (.done _ _ _)
+
+/-- **The three-run trace after it** (`SeqRD`): the call's free, the other
+thread's start of `Z` (`push`), its free (`touch 0`), its finish of an
+outer run read as `erase 0`, and the call's exit at `0`. -/
+theorem seqY₁ (rd : ByteReader) (hV : V₀.WF A rd) :
+    SeqRD A Ψ Q₀ Q P tid (fun _ => 0) (GRunS.endW [] (σ₃ rd) [stY rd]) (.del 0x40 0) (σ₄ rd)
+      (trThree rd) (.base .idle) :=
+  .own (.inr (.inr (.inl ⟨0x40, 0, _, rfl, rfl, rfl, rfl, freeY rd hV⟩)))
+    (fun _ h => by simp [σ₄] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ₄] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ₄] at hw) <|
+  .env (envStartZ₅ rd hV) (.inr ⟨.push, 0x40, 0, 1, rfl, rfl,
+      rf _ _ rfl rfl rfl rfl (by simp [σ₅, e]) (by simp [τ₆, e]), ⟨_, rfl⟩, rfl⟩) <|
+  .env (envFreeZ₆ rd hV) (.inr ⟨.touch 0, 0x40, 1, 1, rfl, rfl,
+      rf _ _ rfl rfl rfl rfl (by simp [τ₆, e]) (by simp [τ₇, e]), ⟨by simp [τ₆], e, rfl⟩, rfl⟩) <|
+  .env (envFinOuter rd) (.inr ⟨.erase 0, 0x40, 1, 0, rfl, rfl,
+      rf _ _ rfl rfl rfl rfl (by simp [τ₇, e]) (by simp [τ₈, e]), ⟨rfl, rfl⟩, rfl⟩) <|
+  .own (.inr (.inr (.inr ⟨0x40, 0, rfl, rfl, rfl, rfl, finCall rd 0 (by decide)⟩)))
+    (fun _ h => by simp [τ₈] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, τ₈] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, τ₈] at hw) (.done _ _ _)
+
+/-- The whole trace from the open release. -/
+def trY (rd : ByteReader) : List RunStep := stY rd :: trThree rd
+
+/-- The views at its cuts. -/
+def viewsY : List AllocView := [V₁, V₁, V₂, V₂, V₃, V₃, V₃]
+
+theorem cut_viewY (rd : ByteReader) : ∀ k, k < 7 → (cutAt (σ₃ rd) (trY rd) k).g.V = viewsY.getD k V₁
+  | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ => rfl
+  | _ + 7, h => absurd h (by omega)
+
+theorem freeObj_mono (V : AllocView) (a b : Nat) (h : V.heap b = none) : (V.freeObj a).heap b = none := by
+  simp only [AllocView.freeObj, LeanHeap.erase]; split
+  · rfl
+  · exact h
+
+/-- No cut along it gains an object. -/
+theorem cut_monoY (rd : ByteReader) (k b : Nat)
+    (h : (cutAt (σ₃ rd) (trY rd) k).g.V.heap b = none) :
+    (cutAt (σ₃ rd) (trY rd) (k + 1)).g.V.heap b = none := by
+  by_cases hk : k < 6
+  · rw [cut_viewY rd (k + 1) (by omega)]; rw [cut_viewY rd k (by omega)] at h
+    match k, hk with
+    | 0, _ | 2, _ | 4, _ | 5, _ => exact h
+    | 1, _ | 3, _ => exact freeObj_mono _ _ b h
+  · have hl : (trY rd).length = 6 := rfl
+    rw [cutAt, List.take_of_length_le (by omega)]; rw [cutAt, List.take_of_length_le (by omega)] at h
+    exact h
+
+/-- No writer is in flight along it. -/
+theorem cut_nowriterY (rd : ByteReader) :
+    ∀ u ∈ σ₃ rd :: (trY rd).map RunStep.post, ∀ w, PendingOp.writer w ∉ u.g.pend := by
+  intro u hu w
+  simp only [trY, stY, trThree, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
+    or_false] at hu
+  rcases hu with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [σ₃, σ₄, σ₅, τ₆, τ₇, τ₈, τ₉]
+
+/-- **The layout obligations at each of the call's steps** (`OwnLayOb`, no
+array exempt). -/
+theorem ob_trY (rd : ByteReader) :
+    ∀ pre post c p u₁, trY rd = pre ++ ⟨true, c, p, u₁⟩ :: post →
+      OwnLayOb A (fun _ => 0) [] [] (RunStep.last (σ₃ rd) pre) u₁ := by
+  intro pre post c p u₁ e
+  have e₀ : cutAt (σ₃ rd) (trY rd) pre.length = RunStep.last (σ₃ rd) pre := by
+    rw [cutAt, e, List.take_left]
+  have e₁ : cutAt (σ₃ rd) (trY rd) (pre.length + 1) = u₁ := by
+    rw [cutAt, e, List.take_length_add_append, List.take_succ_cons, List.take_zero,
+      RunStep.last_append]
+  have hmem := RunStep.last_mem_cuts (σ₃ rd) pre (⟨true, c, p, u₁⟩ :: post)
+  rw [← e] at hmem
+  refine ⟨(fun _ h => nomatch h), fun b o h h₁ => ?_, fun w hw => absurd hw (cut_nowriterY rd _ hmem w),
+    (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
+  rw [← e₀] at h; rw [← e₁, cut_monoY rd _ b h] at h₁; cases h₁
+
+/-- **The account holds on both spines** (`SeqRD.window_acct` from the open
+release reached from entry, `cutE₃`, so the cut invariant holds at every cut;
+`DelWalk.erase_eq` pins the window's spine to either): at every cut of the
+three-run trace, the exit's included, `AccountAt` holds over the erased
+`spErase0`, and so over the erased `spErase2`; before the exit the call's run
+is at some index (`0` along `spErase0`, `1` along `spErase2` after the outer
+finish), and at the exit it is drained. -/
+theorem account_three {rd : ByteReader} (hV : V₀.WF A rd) :
+    ∀ k ≤ 5, AccountAt (σ₄ rd) (trThree rd) 0x40 (spErase0.map DelEdge.erase) k ∧
+      AccountAt (σ₄ rd) (trThree rd) 0x40 (spErase2.map DelEdge.erase) k := by
+  obtain ⟨-, hr, d, tr₁, tr₂, sp, etr, hw, hend, -, hacc, -⟩ :=
+    SeqRD.window_acct (Ψ := []) (Q₀ := fun _ => False) (Q := fun _ => False) (P := fun _ => False)
+      (W := []) (seqY₀ rd hV) (seqY₁ rd hV) (fun _ h => h) (fun _ h => h.elim) (fun _ => [])
+      (fun pre post c' p' u₁ _ _ e _ => ob_trY rd pre post c' p' u₁ e)
+      (fun _ _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl)
+      (by have := cutE₃ hV; rwa [endW_E] at this)
+  have w0 := walk0 (Ψ := []) (Q := fun _ => False) (P := fun _ => False) rd hV
+  have h₂ : tr₂ = [] := by
+    rcases hend with ⟨-, h₂⟩ | ⟨hd, -⟩
+    · exact h₂
+    · rw [etr] at w0; exact hw.done_prefix hd w0 hr hr
+  subst h₂
+  rw [List.append_nil] at etr; subst etr
+  obtain ⟨-, hsp⟩ := hw.erase_eq w0 hr hr
+  intro k hk
+  have hA := hacc k (by simpa [trThree] using hk)
+  rw [hsp] at hA
+  exact ⟨hA, spines_erase_eq ▸ hA⟩
+
+/-- **Non-vacuous at the exit and before it**: the account at the last
+cut before the exit puts the call's run at some index, and at the exit
+cut drains it; the one free is `Y`'s, at its full slot count `0`. -/
+theorem account_three_read {rd : ByteReader} (hV : V₀.WF A rd) :
+    (∃ j, (cutAt (σ₄ rd) (trThree rd) 4).g.dels[j]? = some ⟨none, [], none⟩) ∧
+      runOf ⟨some (0x40, 0), [], none⟩ ((spErase2.map DelEdge.erase).take 5) = ⟨none, [], none⟩ ∧
+      ∃ o : Obj, (cutAt (σ₄ rd) (trThree rd) 0).g.V.heap 0x40 = some o ∧
+        (runOf ⟨some (0x40, 0), [], none⟩ ((spErase2.map DelEdge.erase).take 0)).active =
+          some (0x40, (delRefs o.2).length) := by
+  obtain ⟨j, hj⟩ := (account_three hV 4 (by decide)).2.run (by decide)
+  exact ⟨⟨j, by rw [hj]; rfl⟩, (account_three hV 5 (by decide)).2.drained ⟨.finish 0, by decide, rfl⟩,
+    (account_three hV 5 (by decide)).2.freeFull 0 tid 0x40 (by decide) rfl⟩
+
+end ThreeCut
 
 /-! ## A free, then a reuse of the address -/
 
@@ -661,49 +798,6 @@ theorem ob_trM (rd : ByteReader) :
     (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
   rw [← e₀] at h; rw [← e₁, cut_mono rd _ b h] at h₁; cases h₁
 
-/-- A walk that reaches the exit is not the proper prefix of another walk's
-trace from the same run (the exit's step is no loop step at that run). -/
-theorem walk_done_prefix {Ψ : RetPolicy} {Q P : Nat → Prop} {hf : Nat → Nat} {d : Bool} {i : Nat}
-    {s : RunState} {tr₁ : List RunStep} {sp : List DelEdge}
-    (h : DelWalk A Ψ Q P tid hf d i s tr₁ sp) (hd : d = true) :
-    ∀ {i' : Nat} {d' : Bool} {tr₂ : List RunStep} {sp' : List DelEdge} {r : DelRun},
-      DelWalk A Ψ Q P tid hf d' i' s (tr₁ ++ tr₂) sp' → s.g.dels[i]? = some r →
-      s.g.dels[i']? = some r → tr₂ = [] := by
-  induction h with
-  | stop => cases hd
-  | finish hfin =>
-    intro i' d' tr₂ sp' r h' hr hr'
-    simp only [List.cons_append, List.nil_append] at h'
-    cases h' with
-    | finish => rfl
-    | loop hl' _ => exact (hfin.not_loop hl' (by rw [hr, hr'])).elim
-  | @loop _ i act _ _ s s₁ _ _ hl _ ih =>
-    intro i' d' tr₂ sp' r h' hr hr'
-    simp only [List.cons_append] at h'
-    generalize htr : _ ++ tr₂ = t at h'
-    cases h' with
-    | finish hfin' =>
-      exact (hfin'.not_loop hl (by rw [hr, hr'])).elim
-    | @loop _ _ act' _ _ _ _ _ _ hl' hw' =>
-      subst htr
-      have he := hl.label_unique_run hl' (by rw [hr, hr'])
-      obtain ⟨r₁, hr₁, hdl, -⟩ := hl.effect
-      obtain ⟨r₂, hr₂, hdl', -⟩ := hl'.effect
-      rw [hr] at hr₁; cases hr₁
-      rw [hr'] at hr₂; cases hr₂
-      have hlt : i < s.g.dels.length := (List.getElem?_eq_some_iff.mp hr).1
-      have hlt' : i' < s.g.dels.length := (List.getElem?_eq_some_iff.mp hr').1
-      exact ih hd hw' (r := act.runAfter r) (by rw [hdl, List.getElem?_set_self hlt])
-        (by rw [hdl', List.getElem?_set_self hlt', ← runAfter_eraseIdx act', ← he, runAfter_eraseIdx])
-  | env _ _ happ hc _ ih =>
-    intro i' d' tr₂ sp' r h' hr hr'
-    simp only [List.cons_append] at h'
-    generalize htr : _ ++ tr₂ = t at h'
-    cases h' with
-    | env _ _ happ' hc' hw' =>
-      subst htr
-      exact ih hd hw' (DelsEdit.cursor_run hr happ hc) (DelsEdit.cursor_run hr' happ' hc')
-
 section Walk
 variable {Ψ : RetPolicy} {Q P : Nat → Prop}
 
@@ -738,13 +832,13 @@ end Walk
 /-- **The window's account on this trace** (`SeqRD.window_acct`, its
 spine pinned to `spM` by `DelWalk.erase_eq`): the frees are the root
 followed by the activations, the claims a permutation of the activations,
-and `AccountAt` holds at every cut before the exit. -/
+and `AccountAt` holds at every cut, the exit's included. -/
 theorem acctM {rd : ByteReader} (hV : Va.WF A rd) :
     (spineActs (spM.map DelEdge.erase)).filterMap DelAct.freeOf? =
         0x400 :: (spineActs (spM.map DelEdge.erase)).filterMap DelAct.activates? ∧
       ((spineActs (spM.map DelEdge.erase)).filterMap DelAct.claims?).Perm
         ((spineActs (spM.map DelEdge.erase)).filterMap DelAct.activates?) ∧
-      ∀ k ≤ 12, AccountAt (σ (m₁ rd)) (trRest rd) 0x400 (spM.map DelEdge.erase) k := by
+      ∀ k ≤ 13, AccountAt (σ (m₁ rd)) (trRest rd) 0x400 (spM.map DelEdge.erase) k := by
   obtain ⟨-, hr, d, tr₁, tr₂, sp, etr, hw, hend, -, hacc, hexit⟩ :=
     SeqRD.window_acct (Ψ := []) (Q₀ := fun _ => False) (Q := fun _ => False) (P := fun _ => False)
       (seqStart hV) (seqRest hV) (fun _ h => h) (fun _ h => h.elim) (fun _ => [])
@@ -754,21 +848,13 @@ theorem acctM {rd : ByteReader} (hV : Va.WF A rd) :
   have h₂ : tr₂ = [] := by
     rcases hend with ⟨-, h₂⟩ | ⟨hd, -⟩
     · exact h₂
-    · rw [etr] at wM; exact walk_done_prefix hw hd wM hr hr
+    · rw [etr] at wM; exact hw.done_prefix hd wM hr hr
   subst h₂
   rw [List.append_nil] at etr; subst etr
   obtain ⟨hd, hsp⟩ := hw.erase_eq wM hr hr
   subst hd
   rw [← hsp]
-  refine ⟨(hexit rfl).1, (hexit rfl).2, fun k hk => hacc k (by simp [trRest]; omega) fun e he => ?_⟩
-  have he' : e.erase ∈ (spM.map DelEdge.erase).take k := by
-    rw [← hsp, ← List.map_take]; exact List.mem_map_of_mem he
-  rw [← DelEdge.isFinish_erase]
-  rw [← List.map_take] at he'
-  obtain ⟨e₀, he₀, hee⟩ := List.mem_map.mp he'
-  rw [← hee, DelEdge.isFinish_erase]
-  have h12 : ∀ e ∈ spM.take 12, e.isFinish = false := by decide
-  exact h12 e₀ (List.mem_of_mem_take (l := spM.take 12) (by rwa [List.take_take, Nat.min_eq_left hk]))
+  exact ⟨(hexit rfl).1, (hexit rfl).2, fun k hk => hacc k (by simp [trRest]; omega)⟩
 
 /-- **Order 2, the account read off**: `0x100` is claimed once, by the
 exhausting add (`finalMT`, the one discharge of it), activated by the pop,
@@ -788,18 +874,47 @@ test of `0xC0` to its commit): the interval's change at `0xC0` is the sum
 of its edges' charges: the test's `0`, the other thread's passed test's
 `0`, its landing's `-1` (`LEAN_RC_STICKY_DROP + 1` to
 `LEAN_RC_STICKY_DROP`), and the commit's own `+1`, back to
-`LEAN_RC_STICKY_DROP + 1`. -/
+`LEAN_RC_STICKY_DROP + 1`. In `m_rc` (`AccountAt.countWord`), the count
+word of `0xC0` at the commit's cut is `rcBytes LEAN_RC_STICKY_DROP`; in the
+global invariant's reading (`AccountAt.counts_raw`), the landing is one
+reference more and the commit one fewer. -/
 theorem sticky_counts {rd : ByteReader} (hV : Va.WF A rd) :
     rcAt (σ (m₁ rd)) (trRest rd) 0xC0 6 - rcAt (σ (m₁ rd)) (trRest rd) 0xC0 2 =
         ((List.range' 2 (6 - 2)).map (edgeDelta (σ (m₁ rd)) (trRest rd) (spM.map DelEdge.erase) 0xC0)).sum ∧
       (List.range' 2 (6 - 2)).map (edgeDelta (σ (m₁ rd)) (trRest rd) (spM.map DelEdge.erase) 0xC0) =
         [0, 0, -1, 1] ∧
-      rcAt (σ (m₁ rd)) (trRest rd) 0xC0 5 = SD := by
-  refine ⟨((acctM hV).2.2 6 (by decide)).counts 2 (by decide) 0xC0 fun n h₁ h₂ => ?_, ?_, rfl⟩
-  · match n, h₁, h₂ with
+      rcAt (σ (m₁ rd)) (trRest rd) 0xC0 5 = SD ∧
+      BytesAt (cutAt (σ (m₁ rd)) (trRest rd) 5).g.rd 0xC0 (rcBytes SD) ∧
+      ∃ n₄ n₅ n₆ : Nat, rawCount (rcAt (σ (m₁ rd)) (trRest rd) 0xC0 4) = some n₄ ∧
+        rawCount (rcAt (σ (m₁ rd)) (trRest rd) 0xC0 5) = some n₅ ∧
+        rawCount (rcAt (σ (m₁ rd)) (trRest rd) 0xC0 6) = some n₆ ∧
+        (n₅ : Int) - n₄ = 1 ∧ (n₆ : Int) - n₅ = -1 := by
+  have hp : ∀ n, 2 ≤ n → n ≤ 6 → ((cutAt (σ (m₁ rd)) (trRest rd) n).g.V.heap 0xC0).isSome := by
+    intro n h₁ h₂
+    match n, h₁, h₂ with
     | 2, _, _ | 3, _, _ | 4, _, _ | 5, _, _ | 6, _, _ => rfl
+  have h₄ : rcAt (σ (m₁ rd)) (trRest rd) 0xC0 4 = SD1 := rfl
+  have h₅ : rcAt (σ (m₁ rd)) (trRest rd) 0xC0 5 = SD := rfl
+  have h₆ : rcAt (σ (m₁ rd)) (trRest rd) 0xC0 6 = SD1 := rfl
+  have r₄ : rawCount (rcAt (σ (m₁ rd)) (trRest rd) 0xC0 4) = some (-SD1).toNat := by
+    rw [h₄]; exact rawCount_neg (by decide) (by decide)
+  have r₅ : rawCount (rcAt (σ (m₁ rd)) (trRest rd) 0xC0 5) = some (-SD).toNat := by
+    rw [h₅]; exact rawCount_neg (by decide) (by decide)
+  have r₆ : rawCount (rcAt (σ (m₁ rd)) (trRest rd) 0xC0 6) = some (-SD1).toNat := by
+    rw [h₆]; exact rawCount_neg (by decide) (by decide)
+  refine ⟨((acctM hV).2.2 6 (by decide)).counts 2 (by decide) 0xC0 hp, ?_, h₅, ?_,
+    _, _, _, r₄, r₅, r₆, ?_, ?_⟩
   · simp only [List.range', List.map_cons, List.map_nil, edgeDelta]
     rfl
+  · have := ((acctM hV).2.2 6 (by decide)).countWord 5 0 0xC0 (.commit 0 tid 0x400 2 0xC0) (by decide)
+      rfl rfl
+    rwa [h₅] at this
+  · have := ((acctM hV).2.2 5 (by decide)).counts_raw (m := 4) (by decide)
+      (fun n h₁ h₂ => hp n (by omega) (by omega)) (by rw [h₄]; decide) (by rw [h₅]; decide) r₄ r₅
+    rw [this]; rfl
+  · have := ((acctM hV).2.2 6 (by decide)).counts_raw (m := 5) (by decide)
+      (fun n h₁ h₂ => hp n (by omega) (by omega)) (by rw [h₅]; decide) (by rw [h₆]; decide) r₅ r₆
+    rw [this]; rfl
 
 /-- **Per-label effects** (`OwnDelLoop.effect` at `OwnDelRun.runMT`'s loop
 steps): each next state's ledger, view and deletion set are the label's
@@ -842,7 +957,7 @@ namespace LeanObjectModelTests.DelAccountHandoff1
 open LeanObjectModel LeanObjectModelTests.GlobalInv
 open LeanObjectModelTests.RelySteps (box)
 open LeanObjectModelTests.OwnDelRun LeanObjectModelTests.DelRecord LeanObjectModelTests.DelPhase
-open LeanObjectModelTests.DelAccountHandoff (stStart seqStart walk_done_prefix)
+open LeanObjectModelTests.DelAccountHandoff (stStart seqStart)
 
 private abbrev A : AddrProfile := .aarch64_va48
 
@@ -1219,7 +1334,7 @@ theorem acctM₁ {rd : ByteReader} (hV : Va.WF A rd) :
         0x400 :: (spineActs (spM₁.map DelEdge.erase)).filterMap DelAct.activates? ∧
       ((spineActs (spM₁.map DelEdge.erase)).filterMap DelAct.claims?).Perm
         ((spineActs (spM₁.map DelEdge.erase)).filterMap DelAct.activates?) ∧
-      ∀ k ≤ 12, AccountAt (σ (m₁ rd)) (trRest₁ rd) 0x400 (spM₁.map DelEdge.erase) k := by
+      ∀ k ≤ 13, AccountAt (σ (m₁ rd)) (trRest₁ rd) 0x400 (spM₁.map DelEdge.erase) k := by
   obtain ⟨-, hr, d, tr₁, tr₂, sp, etr, hw, hend, -, hacc, hexit⟩ :=
     SeqRD.window_acct (Ψ := []) (Q₀ := fun _ => False) (Q := fun _ => False) (P := fun _ => False)
       (seqStart hV) (seqRest₁ hV) (fun _ h => h) (fun _ h => h.elim) (fun _ => [])
@@ -1229,21 +1344,13 @@ theorem acctM₁ {rd : ByteReader} (hV : Va.WF A rd) :
   have h₂ : tr₂ = [] := by
     rcases hend with ⟨-, h₂⟩ | ⟨hd, -⟩
     · exact h₂
-    · rw [etr] at wM; exact walk_done_prefix hw hd wM hr hr
+    · rw [etr] at wM; exact hw.done_prefix hd wM hr hr
   subst h₂
   rw [List.append_nil] at etr; subst etr
   obtain ⟨hd, hsp⟩ := hw.erase_eq wM hr hr
   subst hd
   rw [← hsp]
-  refine ⟨(hexit rfl).1, (hexit rfl).2, fun k hk => hacc k (by simp [trRest₁]; omega) fun e he => ?_⟩
-  have he' : e.erase ∈ (spM₁.map DelEdge.erase).take k := by
-    rw [← hsp, ← List.map_take]; exact List.mem_map_of_mem he
-  rw [← DelEdge.isFinish_erase]
-  rw [← List.map_take] at he'
-  obtain ⟨e₀, he₀, hee⟩ := List.mem_map.mp he'
-  rw [← hee, DelEdge.isFinish_erase]
-  have h12 : ∀ e ∈ spM₁.take 12, e.isFinish = false := by decide
-  exact h12 e₀ (List.mem_of_mem_take (l := spM₁.take 12) (by rwa [List.take_take, Nat.min_eq_left hk]))
+  exact ⟨(hexit rfl).1, (hexit rfl).2, fun k hk => hacc k (by simp [trRest₁]; omega)⟩
 
 /-- **Order 1, the account read off**: the call's one commit at `0x100`
 is charged `+1` (`-2` to `-1`, `AccountAt.counts` over its edge); the call
