@@ -19,21 +19,29 @@ fixture's walk (`DelWalk.erase_eq`), and its conclusions read off there.
   exit; the account holds at every cut over the erased spine, and the frees
   are the root then the activations; against every `.ok` outcome of the
   atomic drop (one exists, `DelQuietRich.rich_exists`): the counts' result,
-  the ledger's rows about the support those of the landing's skips (the
-  skipped drop of `0x80`), a payload byte the landing's, and `0x100`'s count
-  word the landing's count.
+  from which the landing's frees are read, the ledger's rows about the
+  support those of the landing's skips (the skipped drop of `0x80`), the
+  exit's bytes on `RS` off the landing's freed storage the outcome's, and
+  `0x100`'s count word the landing's count.
 - **A claim, a skipped increment and a block's tail**
   (`DelCmpTail.cmp_tail`, on `DelQuietTail`'s walk, sequenced here from the
   open release, `seqStartT` and `seqT`): the spine's edge `1` is the other
   thread's sticky increment of `0x240`, which records `.skippedInc 0x240`,
   with its frame and edit; its edge `2` the exhausting add claiming
-  `0x100`; the account at the exit, and the one activation `0x100`;
+  `0x100`; the account at the exit, whose ledger clause charges the row's
+  one net count to edge `1`, and the one activation `0x100`;
   against every `.ok` outcome of the atomic drop (one exists,
   `DelQuietTail.tail_exists`): the counts' result, the frees the landing's,
   the landing's skips about the support none, while the exit's ledger keeps
   the `.skippedInc` row, which is not about the support; `0x118`, past the
-  child's extent in its block, is freed storage and changed at the exit, and
-  the byte past the block is the landing's.
+  child's extent in its block and off every freed object's extent, is freed
+  storage and changed at the exit, and the byte past the block is the
+  landing's.
+- **The cursor moving** (`DelCmpThree.cmp_three`, on `DelAccount`'s
+  three-run window): the other thread's start of `Z` at edge `1` is a push,
+  by its change to the deletion list, and moves the call's run from cursor
+  `0` to `1`; the exit's index is the spine's cursor before it; the account
+  holds at every cut over both erased spines of the trace.
 -/
 
 namespace LeanObjectModelTests.DelCmp
@@ -83,8 +91,8 @@ open LeanObjectModel
 open LeanObjectModelTests.DelCmp (get_of_erase loop_of_erase env_of_erase finish_of_erase)
 open LeanObjectModelTests.OwnDelRun (tid σ m₁ m₂ Va)
 open LeanObjectModelTests.DelQuietSkip (n₆ n₈ n₉)
-open LeanObjectModelTests.DelQuietRich (scr trS spS walkS env_idx quietSG RS bytesSG freedStore_root
-  landS seqS ob_trMS rich_exists)
+open LeanObjectModelTests.DelQuietRich (scr trS spS walkS env_idx quietSG RS bytesSG seqS ob_trMS
+  rich_exists)
 open LeanObjectModelTests.DelAccountHandoff (seqStart cutEH)
 open LeanObjectModelTests.DelPhase (pre₀)
 
@@ -105,9 +113,10 @@ has the call's skip of `0x40` at cursor `0` first, the other thread's
 store at edge `5` with its frame and edit, and the exit at edge `8`; the
 account holds at every cut over the erased spine, the frees the root then
 the activations; the counts' result is the landing's, the ledger's rows
-about the support are the landing's skips (the skipped drop of `0x80`), and
-on `RS` off the freed storage the exit has the landing's bytes (the payload
-byte `0x88`) and `0x100`'s count word holds the landing's count. -/
+about the support are the landing's skips (the skipped drop of `0x80`), the
+exit's bytes on `RS` off the landing's freed storage are the outcome's, and
+`0x100`'s count word holds the landing's count. The landing's frees are
+read off the headline's counts' result and the erased spine. -/
 theorem cmp_rich {rd : ByteReader} (hV : Va.WF A rd) (VA : AllocView) (rdL : ByteReader)
     (hc : DecRefCold 0x400 Va rd (.ok (VA, rdL))) :
     ∃ sp : List DelEdge, sp.map DelEdge.erase = spS.map DelEdge.erase ∧
@@ -128,7 +137,8 @@ theorem cmp_rich {rd : ByteReader} (hV : Va.WF A rd) (VA : AllocView) (rdL : Byt
       QuietCountResult (σ (m₁ rd)) (trS rd) sp (quietT Va.heap [0x400]) [0x400] VA ∧
       (∃ L₂, DropSkips Va.heap VA.heap 0x400 L₂ ∧
         (L₂.filter (InFlight.mentions (quietT Va.heap [0x400]))).Perm [.skippedDrop 0x80]) ∧
-      (RunStep.last (σ (m₁ rd)) (trS rd)).g.rd 0x88 = rdL 0x88 ∧
+      (∀ x, RS x → ¬ freedStore Va.heap Va.blocks [0x400] x →
+        (RunStep.last (σ (m₁ rd)) (trS rd)).g.rd x = rdL x) ∧
       BytesAt (RunStep.last (σ (m₁ rd)) (trS rd)).g.rd 0x100 (rcBytes (-1)) := by
   obtain ⟨-, hr, d, tr₁, tr₂, sp, etr, hw, hend, hloop, hfin, henv, -, -, -, hacc, hexit, hland⟩ :=
     SeqRD.cmp_landing (Ψ := []) (Q₀ := fun _ => False) (Q := fun _ => False)
@@ -146,9 +156,12 @@ theorem cmp_rich {rd : ByteReader} (hV : Va.WF A rd) (VA : AllocView) (rdL : Byt
   subst hd
   -- the landing
   obtain ⟨F, HA, L₂, hD, hVA, -, hS, hq⟩ := hland VA rdL hc
-  obtain ⟨HA', hD', -⟩ := landS hV hc
-  obtain rfl : F = [0x400] := Deletion.frees_eq hD hD'
   obtain ⟨hR, hL, hB⟩ := hq rfl (quietSG rd _ hsp)
+  have hF : F = [0x400] := by
+    rw [← hR.1, ← filterMap_freeOf_eraseIdx, ← spineActs_erase, hsp, spineActs_erase,
+      filterMap_freeOf_eraseIdx]
+    decide
+  subst hF
   have hl : (RunStep.last (σ (m₁ rd)) (trS rd)).g.L.filter
       (InFlight.mentions (quietT Va.heap [0x400])) = [.skippedDrop 0x80] := rfl
   have hM' : ((([] : List InFlight) ++ L₂).filter (InFlight.mentions (quietT Va.heap [0x400]))).Perm
@@ -169,8 +182,7 @@ theorem cmp_rich {rd : ByteReader} (hV : Va.WF A rd) (VA : AllocView) (rdL : Byt
   obtain ⟨j, act, rfl, hact⟩ := loop_of_erase he₀
   refine ⟨sp, hsp, ⟨j, act, hy₀, hact, by simpa [cursorOf] using (hloop 0 j act hy₀).1,
     (hloop 0 j act hy₀).2⟩, ?_, ?_, fun k hk => ?_, hex.1, hR, ⟨L₂, by rw [hVA]; exact hS, hM'⟩,
-    hby 0x88 (show (0x88 : Nat) ≠ 0x200 by decide) (fun h => by have := freedStore_root h; omega),
-    hcw 0x100 _ (show quietT Va.heap [0x400] 0x100 = true by decide) hx (fun i hi => by show _ + i ≠ 0x200; omega)⟩
+    hby, hcw 0x100 _ (show quietT Va.heap [0x400] 0x100 = true by decide) hx (fun i hi => by show _ + i ≠ 0x200; omega)⟩
   · obtain ⟨y, hy, hye⟩ := get_of_erase hsp (m := 5) (x := .env .keep 0) rfl
     obtain ⟨e, i₁, rfl⟩ := env_of_erase hye
     obtain ⟨c', p', htr, hO, hRF, hAp, hcur⟩ := henv 5 e i₁ hy
@@ -349,12 +361,14 @@ spine, which erases to `spT`'s, has the other thread's sticky increment of
 `0x240` at edge `1`, with its frame and edit, the step that adds
 `.skippedInc 0x240` to the ledger, and the exhausting add claiming `0x100`
 at edge `2`; the account holds at the exit over the erased spine, its
-frees the root then the one activation, `0x100`, its claims the
-activations; the counts' result is the landing's (the frees the root and
+ledger clause charging the `.skippedInc 0x240` row's one net count to
+edge `1`, its frees the root then the one activation, `0x100`, its claims
+the activations; the counts' result is the landing's (the frees the root and
 `0x100`); the landing's skips about the support are none, while the
 exit's ledger keeps the `.skippedInc` row, not about the support; `0x118`,
-past `0x100`'s extent and inside its block, is freed storage and changed at
-the exit, and the byte past the block is the landing's. -/
+past `0x100`'s extent and inside its block, off every freed object's
+extent, is freed storage and changed at the exit, and the byte past the
+block is the landing's. -/
 theorem cmp_tail {rd : ByteReader} (hV : Vt.WF A rd) (VA : AllocView) (rdL : ByteReader)
     (hc : DecRefCold 0x400 Vt rd (.ok (VA, rdL))) :
     ∃ sp : List DelEdge, sp.map DelEdge.erase = spT.map DelEdge.erase ∧
@@ -369,6 +383,9 @@ theorem cmp_tail {rd : ByteReader} (hV : Vt.WF A rd) (VA : AllocView) (rdL : Byt
         act.eraseIdx = (DelAct.finalMT 0 tid 0x400 0 0x100).eraseIdx ∧
         j = cursorOf 0 (sp.take 2) ∧ OwnDelLoop A tid j act (σ (t₃ rd)) (σ (t₄ rd))) ∧
       AccountAt (σ (t₁ rd)) (trT rd) 0x400 (spT.map DelEdge.erase) 7 ∧
+      ((List.range' 0 7).map
+        (edgeLDelta (σ (t₁ rd)) (trT rd) (spT.map DelEdge.erase) (.skippedInc 0x240))).sum = 1 ∧
+      edgeLDelta (σ (t₁ rd)) (trT rd) (spT.map DelEdge.erase) (.skippedInc 0x240) 1 = 1 ∧
       (spineActs (spT.map DelEdge.erase)).filterMap DelAct.freeOf? =
         0x400 :: (spineActs (spT.map DelEdge.erase)).filterMap DelAct.activates? ∧
       ((spineActs (spT.map DelEdge.erase)).filterMap DelAct.claims?).Perm
@@ -379,6 +396,7 @@ theorem cmp_tail {rd : ByteReader} (hV : Vt.WF A rd) (VA : AllocView) (rdL : Byt
         (L₂.filter (InFlight.mentions (quietT Vt.heap [0x400, 0x100]))).Perm []) ∧
       (RunStep.last (σ (t₁ rd)) (trT rd)).g.L = [.skippedInc 0x240] ∧
       InFlight.mentions (quietT Vt.heap [0x400, 0x100]) (.skippedInc 0x240) = false ∧
+      (¬ ∃ c ∈ [0x400, 0x100], ∃ o, Vt.heap c = some o ∧ c ≤ 0x118 ∧ 0x118 < c + o.extent) ∧
       freedStore Vt.heap Vt.blocks [0x400, 0x100] 0x118 ∧
       (RunStep.last (σ (t₁ rd)) (trT rd)).g.rd 0x118 ≠ rd 0x118 ∧
       (RunStep.last (σ (t₁ rd)) (trT rd)).g.rd 0x120 = rdL 0x120 := by
@@ -412,8 +430,28 @@ theorem cmp_tail {rd : ByteReader} (hV : Vt.WF A rd) (VA : AllocView) (rdL : Byt
   rw [hsp] at hex
   have hA := hacc 7 (by simp [trT])
   rw [hsp] at hA
-  refine ⟨sp, hsp, ?_, rfl, ?_, hA, hex.1, hex.2, by decide, hR, ⟨L₂, by rw [hVA]; exact hS, hM'⟩, rfl,
-    by decide, ⟨0x100, by simp, .inr ⟨32, by decide, by decide, by decide⟩⟩, rd₃_118 rd,
+  -- the skipped increment's row in the account's ledger clause
+  have h0 : lcAt (σ (t₁ rd)) (trT rd) (.skippedInc 0x240) 0 = 0 := rfl
+  have h1 : lcAt (σ (t₁ rd)) (trT rd) (.skippedInc 0x240) 1 = 0 := rfl
+  have h2 : lcAt (σ (t₁ rd)) (trT rd) (.skippedInc 0x240) 2 = 1 := rfl
+  have h7 : lcAt (σ (t₁ rd)) (trT rd) (.skippedInc 0x240) 7 = 1 := rfl
+  have hsum := hA.ledger 0 (Nat.zero_le _) (.skippedInc 0x240)
+  rw [Nat.sub_zero, h7, h0] at hsum
+  have he1 : edgeLDelta (σ (t₁ rd)) (trT rd) (spT.map DelEdge.erase) (.skippedInc 0x240) 1 = 1 := by
+    show (lcAt (σ (t₁ rd)) (trT rd) (.skippedInc 0x240) 2 : Int) -
+      lcAt (σ (t₁ rd)) (trT rd) (.skippedInc 0x240) 1 = 1
+    rw [h2, h1]; decide
+  have hext : ¬ ∃ c ∈ [0x400, 0x100], ∃ o, Vt.heap c = some o ∧ c ≤ 0x118 ∧ 0x118 < c + o.extent := by
+    rintro ⟨c, hc, o, ho, h1, h2⟩
+    simp only [List.mem_cons, List.mem_nil_iff, or_false] at hc
+    rcases hc with rfl | rfl
+    · omega
+    · obtain rfl : o = LeanObjectModelTests.RelySteps.box (-1) := Option.some.inj (ho.symm.trans rfl)
+      have : (LeanObjectModelTests.RelySteps.box (-1)).extent = 16 := by decide
+      omega
+  refine ⟨sp, hsp, ?_, rfl, ?_, hA, hsum.symm.trans (by decide), he1, hex.1, hex.2, by decide, hR,
+    ⟨L₂, by rw [hVA]; exact hS, hM'⟩, rfl, by decide, hext,
+    ⟨0x100, by simp, .inr ⟨32, by decide, by decide, by decide⟩⟩, rd₃_118 rd,
     hby 0x120 trivial fun h => by have := freedStore_T h; omega⟩
   · obtain ⟨y, hy, hye⟩ := get_of_erase hsp (m := 1) (x := .env .keep 0) rfl
     obtain ⟨e, i₁, rfl⟩ := env_of_erase hye
@@ -433,3 +471,98 @@ example : (∃ rd, Vt.WF A rd) ∧
   ⟨wfT, fun hV => tail_exists hV⟩
 
 end LeanObjectModelTests.DelCmpTail
+
+namespace LeanObjectModelTests.DelCmpThree
+
+open LeanObjectModel
+open LeanObjectModelTests.DelCmp (get_of_erase loop_of_erase env_of_erase finish_of_erase)
+open LeanObjectModelTests.OwnDelSeq (tid V₀ σ₃ σ₄ σ₅)
+open LeanObjectModelTests.DelAccount (τ₆ τ₈ τ₉ trThree spErase0 spErase2 spines_erase_eq walk0 seqY₀
+  seqY₁ ob_trY endW_E)
+open LeanObjectModelTests.DelPhaseEntry (cutE₃ preE)
+
+private abbrev A : AddrProfile := .aarch64_va48
+
+/-- An edit growing the deletion list by one run is a push. -/
+theorem push_of_length {e : DelsEdit} {ds ds' : List DelRun} (h : e.Apply ds ds')
+    (hl : ds'.length = ds.length + 1) : e = .push := by
+  cases e with
+  | keep =>
+    have h' : ds' = ds := h
+    subst h'; omega
+  | push => rfl
+  | touch j =>
+    obtain ⟨-, r, rfl⟩ := h
+    rw [List.length_set] at hl; omega
+  | erase j =>
+    obtain ⟨-, rfl⟩ := h
+    rw [List.length_eraseIdx] at hl
+    split at hl <;> omega
+
+/-- The first two edges of a spine. -/
+theorem take_two {sp : List DelEdge} {x y : DelEdge} (h0 : sp[0]? = some x) (h1 : sp[1]? = some y) :
+    sp.take 1 = [x] ∧ sp.take 2 = [x, y] := by
+  match sp, h0, h1 with
+  | [], h0, _ => simp at h0
+  | [_], _, h1 => simp at h1
+  | a :: b :: _, h0, h1 =>
+    simp only [List.getElem?_cons_zero, List.getElem?_cons_succ, Option.some.injEq] at h0 h1
+    subst h0; subst h1
+    exact ⟨rfl, rfl⟩
+
+/-- **The comparison on the three-run window, its cursor moving**
+(`SeqRD.cmp_landing` from the open release reached from entry, `cutE₃`;
+the window's spine pinned to `spErase0`'s once erased): the other
+thread's start of `Z` at edge `1` is a push, by the change it makes to the
+deletion list, which moves the call's run from cursor `0` to `1`; the
+exit's index is the spine's cursor before it; and the account holds at
+every cut over both erased spines, which are equal (`spines_erase_eq`). -/
+theorem cmp_three {rd : ByteReader} (hV : V₀.WF A rd) :
+    ∃ sp : List DelEdge, sp.map DelEdge.erase = spErase0.map DelEdge.erase ∧
+      sp[1]? = some (.env .push 1) ∧
+      (∃ cw, OtherStepT A [] (fun _ => False) (fun _ => False) tid cw (fun _ => 0) (single 0x80)
+        (fun _ => 0) (σ₅ rd) (τ₆ rd)) ∧
+      DelsEdit.Apply .push (σ₅ rd).g.dels (τ₆ rd).g.dels ∧
+      cursorOf 0 (sp.take 1) = 0 ∧ cursorOf 0 (sp.take 2) = 1 ∧
+      (∃ j, sp[4]? = some (.finish j) ∧ j = cursorOf 0 (sp.take 4) ∧
+        OwnDelFinish A tid j (τ₈ rd) (τ₉ rd)) ∧
+      ∀ k ≤ 5, AccountAt (σ₄ rd) (trThree rd) 0x40 (spErase0.map DelEdge.erase) k ∧
+        AccountAt (σ₄ rd) (trThree rd) 0x40 (spErase2.map DelEdge.erase) k := by
+  obtain ⟨-, hr, d, tr₁, tr₂, sp, etr, hw, hend, -, hfin, henv, -, -, -, hacc, -, -⟩ :=
+    SeqRD.cmp_landing (Ψ := []) (Q₀ := fun _ => False) (Q := fun _ => False) (P := fun _ => False)
+      (W := []) (seqY₀ rd hV) (seqY₁ rd hV) (fun _ h => h) (fun _ h => h.elim) (fun _ => [])
+      (fun pre post c' p' u₁ _ _ e _ => ob_trY rd pre post c' p' u₁ e)
+      (fun _ _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl)
+      (by have := cutE₃ hV; rwa [endW_E] at this) (preE hV)
+  have w0 := walk0 (Ψ := []) (Q := fun _ => False) (P := fun _ => False) rd hV
+  have h₂ : tr₂ = [] := by
+    rcases hend with ⟨-, h₂⟩ | ⟨hd, -⟩
+    · exact h₂
+    · rw [etr] at w0; exact hw.done_prefix hd w0 hr hr
+  subst h₂
+  rw [List.append_nil] at etr; subst etr
+  obtain ⟨-, hsp⟩ := hw.erase_eq w0 hr hr
+  -- edges 0 and 1
+  obtain ⟨y₀, hy₀, he₀⟩ := get_of_erase hsp (m := 0) (x := .loop 0 (.free 0 tid 0x40)) rfl
+  obtain ⟨j₀, act₀, rfl, -⟩ := loop_of_erase he₀
+  obtain ⟨y₁, hy₁, he₁⟩ := get_of_erase hsp (m := 1) (x := .env .push 1) rfl
+  obtain ⟨e, i₁, rfl⟩ := env_of_erase he₁
+  obtain ⟨c', p', htr, hO, -, hAp, hcur⟩ := henv 1 e i₁ hy₁
+  obtain ⟨-, rfl, rfl, -⟩ := RunStep.mk.inj (Option.some.inj
+    ((show (trThree rd)[1]? = some ⟨false, single 0x80, fun _ => 0, τ₆ rd⟩ from rfl).symm.trans htr))
+  have hpush : e = .push := push_of_length hAp rfl
+  subst hpush
+  obtain ⟨ht1, ht2⟩ := take_two hy₀ hy₁
+  have hc1 : cursorOf 0 (sp.take 1) = 0 := by rw [ht1]; rfl
+  rw [hc1] at hcur
+  have hi : i₁ = 1 := (Option.some.inj hcur).symm
+  subst hi
+  refine ⟨sp, hsp, hy₁, hO, hAp, hc1, by rw [ht2]; rfl, ?_, fun k hk => ?_⟩
+  · obtain ⟨y, hy, hye⟩ := get_of_erase hsp (m := 4) (x := .finish 0) rfl
+    obtain ⟨j, rfl⟩ := finish_of_erase hye
+    exact ⟨j, hy, (hfin 4 j hy).1, (hfin 4 j hy).2⟩
+  · have hA := hacc k (by simpa [trThree] using hk)
+    rw [hsp] at hA
+    exact ⟨hA, spines_erase_eq ▸ hA⟩
+
+end LeanObjectModelTests.DelCmpThree

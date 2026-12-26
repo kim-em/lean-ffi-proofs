@@ -34,11 +34,21 @@ parts give separately:
   quiet on, the bytes off the freed storage (`DelWalk.quiet_bytes`) and the
   survivors' count words (`DelWalk.quiet_countWord`).
 
-The account is over the erased spine, so it observes no run identity
-(`DelWalk.account_erase`); the landing reproduces the frees, the survivors'
-entries, blocks and lifetimes, the ledger's rows about the support and the
-bytes off the freed storage, not the whole state (STATUS.md,
-DEL-INTERLEAVED-CMP, for what is not reproduced and the tests that show it).
+Every other thread's edge of the window is accounted for on the split
+trace, by its step, its frame and an edit with the cursor after it; the
+atomic side is one `.ok` outcome at the split start, with no placement among
+the other threads' steps. The account is over the spine with its run
+indices and edits erased, and two walks over one trace have equal erased
+accounts (`DelWalk.account_erase`), so it depends on no run identity; the
+cursor and frame facts are about the walk the theorem gives. What the
+outcome must match, under the quiet premises: the frees, in order, each
+entry lifetime ended at the exit; each survivor of the support with its
+entry lifetime, heap entry and blocks; the ledger's rows mentioning an
+address of the support, up to order; the bytes of `R` off the freed
+objects' entry extents and entry blocks; and the count word of each
+survivor of the support whose four bytes are in `R`. Not the whole state
+(STATUS.md, DEL-INTERLEAVED-CMP, for what is not matched and the tests that
+show it).
 -/
 
 @[expose] public section
