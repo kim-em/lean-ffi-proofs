@@ -86,10 +86,7 @@ theorem runE (rd : ByteReader) (hV : V₀.WF A rd) : OwnDelRunOnly A tid 0x40 (�
   .run (startY rd hV) (.cons (freeY rd hV) .nil) (finE rd)
 
 /-- **`eq_final_quiet` has `eq_final`'s statement.** -/
-example : True := by
-  have h₁ := @OwnDelRunOnly.eq_final
-  have _h₂ : type_of% h₁ := @OwnDelRunOnly.eq_final_quiet
-  trivial
+example : type_of% @OwnDelRunOnly.eq_final := OwnDelRunOnly.eq_final_quiet
 
 /-- **Against the final landing, the same result** (`eq_final_quiet`):
 the landing is available at the open release (`OwnRel.final_avail`), and
@@ -159,14 +156,14 @@ theorem quiet_three (rd : ByteReader) (hV : V₀.WF A rd) :
       match m, hm5, hm with
       | 0, _, hm => simp [spErase0] at hm
       | 1, _, _ | 2, _, _ | 3, _, _ | 4, _, _ => rfl
-      | _ + 5, h, _ => absurd h (by omega)
+      | _ + 5, _, _ => omega
   have hq2 : QuietCount (σ₄ rd) (trThree rd) spErase2 (quietT V₁.heap [0x40]) :=
     quiet_of_dead fun m e i₁ hm => by
       have hm5 : m < 5 := (List.getElem?_eq_some_iff.mp hm).1
       match m, hm5, hm with
       | 0, _, hm => simp [spErase2] at hm
       | 1, _, _ | 2, _, _ | 3, _, _ | 4, _, _ => rfl
-      | _ + 5, h, _ => absurd h (by omega)
+      | _ + 5, _, _ => omega
   refine ⟨HA, (walk0 (Ψ := []) (Q := fun _ => False) (P := fun _ => False) rd hV).quiet
       (startY rd hV) (preE hV) hD hq0,
     (walk2 (Ψ := []) (Q := fun _ => False) (P := fun _ => False) rd hV).quiet
@@ -187,9 +184,9 @@ theorem reuse_quiet (rd : ByteReader) (hV : V₀.WF A rd) :
     hD.freed _ List.mem_cons_self, rfl⟩
   have hm5 : m < 5 := (List.getElem?_eq_some_iff.mp hm).1
   match m, hm5, hm with
-  | 0, _, hm => simp [spR] at hm
-  | 1, _, _ | 2, _, _ | 3, _, _ | 4, _, _ => rfl
-  | _ + 5, h, _ => absurd h (by omega)
+  | 0, _, hm | 4, _, hm => simp [spR] at hm
+  | 1, _, _ | 2, _, _ | 3, _, _ => rfl
+  | _ + 5, _, _ => omega
 
 end LeanObjectModelTests.DelQuiet
 
@@ -199,8 +196,46 @@ namespace LeanObjectModelTests.DelQuietHandoff
 
 open LeanObjectModel
 open LeanObjectModelTests.RelySteps (box)
+open LeanObjectModelTests.GlobalInv (mem_of_lookup)
 open LeanObjectModelTests.OwnDelRun (σ m₁ Va R)
+open LeanObjectModelTests.DelPhase (pre₀)
 open LeanObjectModelTests.DelAccountHandoff (trRest spM)
+
+private abbrev A : AddrProfile := .aarch64_va48
+
+/-- The entry heap's addresses. -/
+def domM : List Nat := [0x400, 0x40, 0x80, 0xC0, 0x100]
+
+theorem mem_domM {b : Nat} {o : Obj} (h : Va.heap b = some o) : b ∈ domM :=
+  List.mem_map_of_mem (f := Prod.fst) (mem_of_lookup (l := OwnDelRun.lM (-1) OwnDelRun.SD1 (-2)) h)
+
+/-- **The landing at the open release is a deletion** (the cold drop's
+outcome, `DropPreGlobal.exists_decRefCold`, at `DelPhase.pre₀`). -/
+theorem delM {rd : ByteReader} (hV : Va.WF A rd) : ∃ F HA, Deletion Va.heap 0x400 F HA := by
+  obtain ⟨_, _, o, ho, hm⟩ := (pre₀ hV).exists_decRefCold
+  obtain rfl : o = R (-1) := Option.some.inj (ho.symm.trans rfl)
+  have h1 : decRefCold (R (-1)).1.rc = none := by decide
+  rw [h1] at hm
+  obtain ⟨F, HA, hD, -⟩ := hm
+  exact ⟨F, HA, hD⟩
+
+/-- **The landing keeps `0x100`**: at `-2`, one reference from the root,
+the only one on the entry heap, leaves it at `-1` (`Deletion.order`). -/
+theorem not_mem_100 {F : List Nat} {HA : LeanHeap} (hD : Deletion Va.heap 0x400 F HA) :
+    0x100 ∉ F := fun hm => by
+  obtain ⟨i, hi, hFi⟩ := List.getElem_of_mem hm
+  obtain ⟨o, ho, hdec⟩ := hD.order i hi
+  rw [hFi] at ho hdec
+  obtain rfl : o = box (-2) := Option.some.inj (ho.symm.trans rfl)
+  have hle : edgesFrom Va.heap (F.take i) 0x100 ≤ 1 :=
+    Nat.le_trans (edgesFrom_le_of_sub (H := Va.heap) (hD.nodup.sublist (List.take_sublist i F))
+      (by decide) (fun b hb => (hD.mem_live (List.mem_of_mem_take hb)).elim fun _ h => mem_domM h)
+      0x100) (by decide)
+  have hne : ∀ n, n ≤ 1 → decN (box (-2)).1.rc n ≠ none := by decide
+  exact hne _ hle (by simpa using hdec)
+
+/-- The call's frees on the hand-off: the root and `0x100`. -/
+theorem frees_M : (spineActs spM).filterMap DelAct.freeOf? = [0x400, 0x100] := rfl
 
 /-- **The hand-off is not quiet** on the support of any deletion of the
 root on the entry heap: `0x100`, a field of the root, alive since entry,
@@ -209,12 +244,29 @@ theorem not_quiet (rd : ByteReader) {F : List Nat} {HA : LeanHeap}
     (hD : Deletion Va.heap 0x400 F HA) :
     ¬ QuietCount (σ (m₁ rd)) (trRest rd) spM (quietT Va.heap F) := fun h => by
   have hT : quietT Va.heap F 0x100 = true := by
-    have := edgesFrom_pos_of_mem (H := Va.heap) hD.root_mem
+    have := edgesFrom_pos_of_mem (H := Va.heap) (a := 0x100) hD.root_mem
       (show Va.heap 0x400 = some (R (-1)) from rfl) (by decide)
     simp [quietT, this]
   have hl : liveAt (σ (m₁ rd)) (trRest rd) 0x100 7 = some 0 := rfl
   have e : some (box (-1)) = some (box (-2)) := (h 7 .keep 0 rfl 0x100 hT hl).1
   have e' : (some (-1) : Option Int) = some (-2) := congrArg (Option.map fun o : Obj => o.1.rc) e
   exact absurd (Option.some.inj e') (by decide)
+
+/-- **Without the quiet premise, the conclusion fails**: the call frees
+`0x100`, the landing does not, so no view makes `QuietCountResult` hold. -/
+theorem not_result (rd : ByteReader) {F : List Nat} {HA : LeanHeap}
+    (hD : Deletion Va.heap 0x400 F HA) (VA : AllocView) :
+    ¬ QuietCountResult (σ (m₁ rd)) (trRest rd) spM (quietT Va.heap F) F VA := fun h =>
+  not_mem_100 hD (by rw [← h.1, frees_M]; simp)
+
+/-- **The hand-off against its landing**: the landing is a deletion, the
+run is not quiet on its support, and the quiet corollary's conclusion
+fails there. -/
+theorem handoff_not_quiet {rd : ByteReader} (hV : Va.WF A rd) :
+    ∃ F HA, Deletion Va.heap 0x400 F HA ∧ 0x100 ∉ F ∧
+      ¬ QuietCount (σ (m₁ rd)) (trRest rd) spM (quietT Va.heap F) ∧
+      ∀ VA, ¬ QuietCountResult (σ (m₁ rd)) (trRest rd) spM (quietT Va.heap F) F VA := by
+  obtain ⟨F, HA, hD⟩ := delM hV
+  exact ⟨F, HA, hD, not_mem_100 hD, not_quiet rd hD, not_result rd hD⟩
 
 end LeanObjectModelTests.DelQuietHandoff
