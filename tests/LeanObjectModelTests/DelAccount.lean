@@ -28,6 +28,10 @@ import LeanObjectModelTests.OwnDelSeq
   the final cut" holds: the free is charged to `⟨0x40, 0⟩`, `Y'`'s lifetime
   is `⟨0x40, 3⟩`. (The allocator steps leave the bytes: the model's
   allocation may, and the account reads heap presence alone.)
+- **A retirement is a death** (`retire_death`): from the same cut, after
+  the call's free of `Y`, another thread retires `Z` (`AllocStep.retire`),
+  an `OtherStepT` step the walk admits (`walkK`); `Z`'s lifetime
+  `⟨0x80, 0⟩` ends there, `liveAt` `none` after it.
 -/
 
 namespace LeanObjectModelTests.DelAccount
@@ -202,15 +206,16 @@ section Reuse
 variable {Ψ : RetPolicy} {Q P : Nat → Prop} {cw : Nat → Prop}
 
 /-- An allocator step of the other threads, with nothing in flight: what it
-changes, or produces a reference to, was absent before it, and an object it
-adds holds no references. -/
+changes, or produces a reference to, was absent before it or is one the
+other threads reach, and an object it adds holds no references. -/
 theorem envTA {c p : Nat → Nat} {s s' : RunState}
     (step : EnvStepX A Ψ Q P (fun _ => 0) c p s.g s'.g)
     (hm : s.g.marks = []) (hm' : s'.g.marks = []) (hp : s.g.pend = []) (hp' : s'.g.pend = [])
     (hL : s.g.L = []) (hL' : s'.g.L = []) (hmine : s'.mine = s.mine) (hz : ∀ q, s.mine q = 0)
     (hc : ∀ q, c q ≤ s.g.held q) (htok : ∀ b, ¬ s.mineTok b) (htok' : ∀ b, ¬ s.hfTok b)
     (hmt : s'.mineTok = s.mineTok) (hht : s'.hfTok = s.hfTok)
-    (hacc : ∀ x, (s.g.Changed s'.g x ∨ 0 < p x) → s.g.V.heap x = none)
+    (hacc : ∀ x, (s.g.Changed s'.g x ∨ 0 < p x) →
+      s.g.V.heap x = none ∨ OtherAccessible (fun _ => 0) s x)
     (hgrow : ∀ x o', s'.g.V.heap x = some o' →
       s.g.V.heap x = some o' ∨ (s.g.V.heap x = none ∧ o'.2.refs = []))
     (hcw : s'.callWin = s.callWin := by rfl) :
@@ -222,12 +227,12 @@ theorem envTA {c p : Nat → Nat} {s s' : RunState}
     rw [GState.markHeld_nil hm', hz, hL]
     have := hc q; simp only [List.count_nil, GState.pendHeld, hp', List.map_nil, List.sum_nil]; omega
   mine_eq := hmine
-  access x hx := .inl (hacc x hx)
+  access x hx := (hacc x hx).imp_right .inl
   stores x o' y hx hlt := by
     rcases hgrow x o' hx with h | ⟨-, hr⟩
     · rw [h] at hlt; exact absurd hlt (Nat.lt_irrefl _)
     · rw [hr] at hlt; simp at hlt
-  notHeld x o ho _ hch := by rw [hacc x (.inl hch)] at ho; cases ho
+  notHeld x _ _ _ _ := by rw [hz]
   visibleGain x o o' y ho ho' hlt _ _ := by
     rcases hgrow x o' ho' with h | ⟨h, -⟩
     · rw [h] at ho; cases ho; exact absurd hlt (Nat.lt_irrefl _)
@@ -319,6 +324,7 @@ theorem envAdopt (rd : ByteReader) (hV : V₀.WF A rd) :
     (fun q => by simp [Y', LeanObjectModelTests.RelySteps.box, ObjBody.refs, ObjBody.fields])
     (fun _ h => h) (fun _ h => h) rfl rfl
     (fun x h => by
+      refine .inl ?_
       by_cases hx : x = 0x40
       · subst hx; rfl
       · exfalso
@@ -408,5 +414,85 @@ theorem reuse_ne (rd : ByteReader) :
   rw [(lifetimes_two rd).1, (lifetimes_two rd).2.1]; decide
 
 end Reuse
+
+/-! ## A retirement is a death -/
+
+section Retire
+
+variable {Ψ : RetPolicy} {Q P : Nat → Prop} {cw : Nat → Prop}
+
+/-- `Z`, at `0x80`. -/
+abbrev bZ : Obj := LeanObjectModelTests.RelySteps.box 1
+
+/-- The threads' references after `Z`'s retirement. -/
+def held₆ : Nat → Nat := fun q => held₄ q + bZ.2.refs.count q - single 0x80 q
+
+/-- After another thread's retirement of `Z` (`AllocStep.retire`): its
+block back to the thread's raw tokens. -/
+def κ₁ (rd : ByteReader) : RunState :=
+  ⟨⟨V₂.retire 0x80 bZ.extent, setRcBytes rd 0, held₆, [], [], [e, e], [(0x80, bZ.extent)], [], [], []⟩,
+    mine₁, fun _ => False, fun _ => False, none⟩
+
+/-- After the call's exit at its run `0`. -/
+def κ₂ (rd : ByteReader) : RunState :=
+  ⟨⟨V₂.retire 0x80 bZ.extent, setRcBytes rd 0, held₆, [], [], [e], [(0x80, bZ.extent)], [], [], []⟩,
+    mine₁, fun _ => False, fun _ => False, none⟩
+
+/-- **Another thread retires `Z`** (`AllocStep.retire`). -/
+theorem retireZ (rd : ByteReader) (hV : V₀.WF A rd) :
+    AllocStep A (single 0x80) (fun q => bZ.2.refs.count q) (σ₅ rd).g (κ₁ rd).g :=
+  .retire (p := 0x80) (o := bZ) rfl rfl (by show 1 ≤ held₄ 0x80; rw [held₄Z]; exact Nat.le_refl 1)
+    (show (0x80, bZ.extent) ∈ V₂.blocks by decide) (StaleOnly.nil _) (fun _ h => by cases h) rfl rfl
+    rfl rfl rfl rfl rfl rfl ((wf₂ hV).1.objAt rfl)
+
+/-- The retirement, an `OtherStepT` step: it changes `Z` alone, which the
+other thread holds. -/
+theorem envRetire (rd : ByteReader) (hV : V₀.WF A rd) :
+    OtherStepT A Ψ Q P tid cw (fun _ => 0) (single 0x80) (fun q => bZ.2.refs.count q) (σ₅ rd) (κ₁ rd) :=
+  envTA (.alloc (retireZ rd hV) rfl rfl) rfl rfl rfl rfl rfl rfl rfl mine₁_zero single_le_held₄
+    (fun _ h => h) (fun _ h => h) rfl rfl
+    (fun x h => by
+      by_cases hx : x = 0x80
+      · subst hx
+        refine .inr (.root (.inl ?_))
+        show mine₁ 0x80 + 0 + GState.parkedHeld _ 0x80 + 0 < held₄ 0x80
+        simp [σ₅, mine₁_zero, GState.parkedHeld, GState.markHeld, GState.pendHeld, held₄Z]
+      · exfalso
+        rcases h with (h | ⟨o, -, hb⟩) | h
+        · exact h (by simp [σ₅, κ₁, AllocView.retire, LeanHeap.erase, hx])
+        · exact hb fun _ _ _ => rfl
+        · simp [bZ, LeanObjectModelTests.RelySteps.box, ObjBody.refs, ObjBody.fields] at h)
+    fun x o' h => .inl (by
+      by_cases hx : x = 0x80
+      · subst hx; simp [κ₁, AllocView.retire, LeanHeap.erase] at h
+      · simpa [σ₅, κ₁, AllocView.retire, LeanHeap.erase, hx] using h)
+
+/-- The call's exit at its run `0`. -/
+theorem finK (rd : ByteReader) : OwnDelFinish A tid 0 (κ₁ rd) (κ₂ rd) :=
+  .finish (.finish rfl rfl rfl rfl rfl rfl rfl rfl) ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- The trace from the cut after the call's start: its free of `Y`, the
+other thread's retirement of `Z`, the call's exit. -/
+def trK (rd : ByteReader) : List RunStep :=
+  [⟨true, fun _ => 0, fun _ => 0, σ₅ rd⟩, ⟨false, single 0x80, fun q => bZ.2.refs.count q, κ₁ rd⟩,
+    ⟨true, fun _ => 0, fun _ => 0, κ₂ rd⟩]
+
+/-- **The walk.** -/
+theorem walkK (rd : ByteReader) (hV : V₀.WF A rd) :
+    DelWalk A Ψ Q P tid (fun _ => 0) true 0 (σ₄ rd) (trK rd)
+      [.loop 0 (.free 0 tid 0x40), .env .keep 0, .finish 0] :=
+  .loop (freeY rd hV) <|
+  .env ⟨_, envRetire (cw := fun _ => False) rd hV⟩
+    (rf _ _ rfl rfl rfl rfl (by simp [σ₅, e]) (by simp [κ₁, e])) rfl rfl <|
+  .finish (finK rd)
+
+/-- **The retirement ends `Z`'s lifetime**: present, with the lifetime
+`⟨0x80, 0⟩`, until the retirement, after which `liveAt` is `none`. -/
+theorem retire_death (rd : ByteReader) :
+    lifetimeAt (σ₄ rd) (trK rd) 0x80 1 = some ⟨0x80, 0⟩ ∧ liveAt (σ₄ rd) (trK rd) 0x80 2 = none ∧
+      liveAt (σ₄ rd) (trK rd) 0x80 3 = none :=
+  ⟨rfl, rfl, rfl⟩
+
+end Retire
 
 end LeanObjectModelTests.DelAccount
