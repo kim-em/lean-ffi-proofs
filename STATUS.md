@@ -5031,14 +5031,20 @@ and its exit are on main.
           `OwnDelRunOnly.eq_final` re-derived at an env-free window and its
           statement unchanged; the bytes from an independent `.ok` outcome
           (`DropPreGlobal.exists_decRefCold`).
-          - done: the counts and the ledger (`DelWalk.quiet`,
-            `DelWalk.quiet_ledger`, `SeqRD.window_quiet`), each cut projected
-            onto the landing's support (`projCut`), the call reading only
-            entry lifetimes (`DelWalk.reads_entry`, from the entry drop
-            budget); `OwnDelRunOnly.eq_final_quiet`, `eq_final`'s statement,
-            through them; `OwnDelLoop.ledgerInv`'s step at its effect alone
-            (`DelLedgerInv.step`), its statement unchanged.
-          - open: the bytes; the rich positive fixture.
+          - done: on the support (the atomic landing's frees and the
+            objects they reference), the counts (`DelWalk.quiet`, and
+            `SeqRD.window_quiet` on a sequenced window) and the ledger
+            (`DelWalk.quiet_ledger`), each cut projected onto the support
+            (`projCut`), the call reading only entry lifetimes
+            (`DelWalk.reads_entry`, from the entry drop budget);
+            `OwnDelRunOnly.eq_final_quiet`, `eq_final`'s statement, its
+            ledger through `DelWalk.quiet_ledger` and the off-support frame,
+            its other fields from `OwnDelRunOnly.frame_disc`;
+            `OwnDelLoop.ledgerInv`'s step at its effect alone
+            (`DelLedgerInv.step`), its statement unchanged; a hand-off that is
+            not quiet, and frees an object the landing keeps.
+          - open: the bytes; the rich positive fixture, with another
+            thread's edge while a support object holds its entry lifetime.
     - DEL-TASK-DEACTIVATE (Interference): a deletion reaching a task, which
       `lean_del_core_other` deactivates (`deactivate_task`,
       object.cpp:417-419, which can drop a completed task's value and

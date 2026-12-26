@@ -20,15 +20,22 @@ Against any `.ok` outcome of the atomic drop at the split start
 entry heap `H₀`, the support is `F` and every object one of them references
 (`quietT`). Where the other threads' edges of a walk keep the support's
 entry lifetimes, their membership of `D` and their blocks (`QuietCount`),
-the walk frees `F` in its order and leaves the landing's heap on the
-support (`DelWalk.quiet`); where they also keep the ledger's rows about the
-support up to order (`QuietLedger`), the walk's rows about the support are
-the landing's (`DelWalk.quiet_ledger`). The proof projects each cut onto
-the support (`projCut`): the entry lifetimes there, the entry heap off it,
-the call's run alone; the merged own-only step lemmas (`DelRunInv.slot`,
-`free`, `pop`, `check`; `DelLedgerInv.step`) apply to the projections
-unchanged. The call reads only entry lifetimes (`DelWalk.reads_entry`), by
-the entry drop budget (`dropBudget`). At a walk with no other threads'
+the walk frees `F` in its order, each freed object's entry lifetime is over
+at the exit, and each other object of the support keeps its entry lifetime
+with the landing's heap entry and blocks (`DelWalk.quiet`). The exit's heap
+itself can differ from the landing's on the support: an address freed in
+the window can be reused there, a lifetime `QuietCount` asks nothing of.
+Where the other threads' edges also keep the ledger's rows about the
+support up to order (`QuietLedger`), the walk's rows about the support at
+the exit are the landing's, the start's and the skips it records
+(`DropSkips`), up to order (`DelWalk.quiet_ledger`). The proof projects each
+cut onto the support (`projCut`): the entry lifetimes there, the entry heap
+off it, the call's run alone; the merged own-only step lemmas
+(`DelRunInv.slot`, `free`, `pop`, `check`; `DelLedgerInv.step`) apply to the
+projections unchanged. At a cut whose projection carries the run invariant
+(`DelWalk.proj_at` gives it along a quiet walk), the call reads only entry
+lifetimes (`DelWalk.reads_entry`), by the entry drop budget (`dropBudget`).
+At a walk with no other threads'
 edges the premises are vacuous: `OwnDelRunOnly.eq_final_quiet` has
 `OwnDelRunOnly.eq_final`'s statement.
 -/
@@ -337,11 +344,11 @@ theorem DelRunInv.dropped_lt {H₀ : LeanHeap} {g : GState} {Fd F : List Nat} {r
   simp only [DelRun.dropped, ha, h₀, Option.map_some, Option.getD_some]
   omega
 
-/-- **The call reads only entry lifetimes** (not trusted; against the
-landing's deletion, with the drop's domain at the split start): at a cut
-whose projection carries the run invariant, each node of the run, and the
-child at the active slot, is in the support and holds its entry lifetime.
-A freed child is not met again: its count was exhausted by its last drop
+/-- **The active slot's child is an entry lifetime** (not trusted; against
+the landing's deletion, with the drop's domain at the split start): at a
+cut whose projection carries the run invariant, the child at the active
+slot is in the support and holds its entry lifetime (the run's nodes are
+`DelRunInv.node_live`'s; both together, `DelWalk.reads_entry`). A freed child is not met again: its count was exhausted by its last drop
 (`dropBudget`, `decN_eq_none_iff`), and the active slot is one drop more. -/
 theorem DelRunInv.child_live
     (hpre : DropPreGlobal A s.g.held (single a) s.g.L s.g.D a s.g.V s.g.rd)

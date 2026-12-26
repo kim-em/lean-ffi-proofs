@@ -30,12 +30,14 @@ import LeanObjectModelTests.DelAccount
   so it holds; `DelWalk.quiet` concludes `Y`'s entry lifetime is over at the
   exit, while the final heap holds `Y'` at `0x40` and the landing's view
   none.
-- **The hand-off, not quiet** (`not_quiet`): on `DelAccountHandoff`'s
-  run, against any deletion of the root `0x400` on the entry heap,
+- **The hand-off, not quiet** (`not_quiet`, `not_mem_100`, `not_result`,
+  `handoff_not_quiet`): on `DelAccountHandoff`'s run, against the atomic
+  landing at the open release (a deletion of the root `0x400`, `delM`),
   `0x100` is in the support (a field of the root), alive since entry, and
   the other thread's drop of it from `-2` to `-1` changes its heap entry:
-  `QuietCount` fails. That run's frees and the atomic drop's are
-  DEL-INTERLEAVED's.
+  `QuietCount` fails. And the conclusion fails with it: the call frees
+  `0x100` (`frees_M`), the landing keeps it (at `-2`, one reference from the
+  root, `Deletion.order`), so no view makes `QuietCountResult` hold.
 -/
 
 namespace LeanObjectModelTests.DelQuiet
