@@ -127,8 +127,8 @@ tokens kept, the markings unmarked; the deletion list set at `i` only; at
 every label but `free`, the heap kept or one object's count set, the blocks
 kept, `D` gaining at most one object, and at most two ledger entries added,
 each a `stale` edge from one `b` to one `w` or a skipped drop of that `w`;
-at a `free` label, its object `b`, allocated before the step with a block
-and the active source of the run at `i` with every slot scanned, freed (its
+at a `free` label, its object `b`, with a heap entry and a block before the
+step and the active source of the run at `i` with every slot scanned, freed (its
 blocks dropped, `D.erase b`: at most one occurrence removed) and the
 ledger filtered by it as a source; and every byte off the step's region kept. It does not relate the
 run before and after (`OwnDelLoop.frameStep` does, at index `0`), nor tie
