@@ -5026,11 +5026,19 @@ and its exit are on main.
           not in the call's frees); counts at the sticky count, in signed,
           byte and raw form, with the range and the test's observed count;
           the per-label effects.
-        - DEL-CMP-QUIET (open; owner: DEL-INTERLEAVED): the quiet corollary
+        - DEL-CMP-QUIET (in progress; owner: DEL-INTERLEAVED): the quiet corollary
           on the support the call's frees reach, by projections, with
           `OwnDelRunOnly.eq_final` re-derived at an env-free window and its
           statement unchanged; the bytes from an independent `.ok` outcome
           (`DropPreGlobal.exists_decRefCold`).
+          - done: the counts and the ledger (`DelWalk.quiet`,
+            `DelWalk.quiet_ledger`, `SeqRD.window_quiet`), each cut projected
+            onto the landing's support (`projCut`), the call reading only
+            entry lifetimes (`DelWalk.reads_entry`, from the entry drop
+            budget); `OwnDelRunOnly.eq_final_quiet`, `eq_final`'s statement,
+            through them; `OwnDelLoop.ledgerInv`'s step at its effect alone
+            (`DelLedgerInv.step`), its statement unchanged.
+          - open: the bytes; the rich positive fixture.
     - DEL-TASK-DEACTIVATE (Interference): a deletion reaching a task, which
       `lean_del_core_other` deactivates (`deactivate_task`,
       object.cpp:417-419, which can drop a completed task's value and

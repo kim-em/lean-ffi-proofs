@@ -137,6 +137,7 @@ import LeanObjectModelTests.DelInterleaved
 import LeanObjectModelTests.DelPhase
 import LeanObjectModelTests.DelFrame
 import LeanObjectModelTests.DelAccount
+import LeanObjectModelTests.DelQuiet
 import LeanObjectModelTests.ActorWitness
 import LeanObjectModelTests.EpisodeReplay
 import LeanObjectModelTests.EpisodeReplayGet
