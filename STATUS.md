@@ -5059,8 +5059,8 @@ and its exit are on main.
             landing's freed storage (each freed object's entry extent and
             entry blocks, `freedStore`) are an `.ok` outcome's, through its
             `DeletionBytes` (`DelWalk.quiet_bytes`), and each survivor of the
-            support has the landing's count in its count word
-            (`DelWalk.quiet_countWord`); on a sequenced window
+            support whose four count-word bytes are in `R` has the landing's
+            count in its count word (`DelWalk.quiet_countWord`); on a sequenced window
             `SeqRD.window_quiet_bytes`, at an env-free window
             `OwnDelRunOnly.bytes_final`. `QuietCount` is needed: on the
             hand-off where the other thread drops first, its edges keep the
@@ -5068,14 +5068,18 @@ and its exit are on main.
             the landing keeps the entry's byte. Tests
             (`tests/LeanObjectModelTests/DelQuietBytes.lean`): a quiet
             interleaved run with another thread's store outside `R` while
-            the support is live, through `DelWalk.quiet_bytes` and the
-            sequenced window; a lifetime reborn at a reused address changed
-            by another thread's edge, which `QuietCount` asks nothing of;
+            the support is live, through `DelWalk.quiet_bytes`, the ledger
+            and the sequenced window; for `QuietCount`, a lifetime reborn at
+            a reused address whose deletion-set membership another thread's
+            edge changes, which `QuietCount` asks nothing of;
             the hand-off with the call committing first
             (`DelAccountHandoff1`), not quiet; a run from an idle entry with
             another thread's sticky increment (a `.skippedInc` row) while the
             call's record is open, a `finalMT` claim, and a free changing a
-            byte of the claimed child's block past its extent.
+            byte of the claimed child's block past its extent, with a second
+            walk whose free leaves that byte, so that against every `.ok`
+            outcome one of the two exits differs there: excluding only the
+            freed extents would not do.
     - DEL-TASK-DEACTIVATE (Interference): a deletion reaching a task, which
       `lean_del_core_other` deactivates (`deactivate_task`,
       object.cpp:417-419, which can drop a completed task's value and

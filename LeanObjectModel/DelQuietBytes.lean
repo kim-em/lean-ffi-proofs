@@ -20,10 +20,11 @@ them (`freedStore`). Where each other thread's edge of a walk reaching its exit 
 counts on the support (`QuietCount`) and every byte of a client set `R`
 (`QuietBytes`), the exit's bytes on `R` off the freed storage are `rdA`'s
 (`DelWalk.quiet_bytes`), and each object of the support the landing keeps,
-its count word in `R`, holds the landing's count at the exit
-(`DelWalk.quiet_countWord`). The proof carries, along the cuts, the entry
-bytes off the survivors' count words and each survivor's current count on its
-word (`QuietBytesInv`): the call's own steps write only a count word of the
+the four bytes of its count word in `R`, holds the landing's count at the
+exit (`DelWalk.quiet_countWord`, which does not ask for `DeletionBytes`). The
+proof carries, along the cuts, the entry bytes on `R` off the freed storage
+and off the survivors' count words, and each survivor's current count on the
+bytes of its word in `R` off the freed storage (`QuietBytesInv`): the call's own steps write only a count word of the
 support (a survivor's, with its new count, or a freed object's), a freed
 object's header (a claim's link) and a freed object's block (a free). At a
 walk with no other threads' edges the premises are vacuous:
@@ -50,7 +51,10 @@ def freedStore (H₀ : LeanHeap) (blocks₀ : List (Nat × Nat)) (F : List Nat) 
 
 /-- **The other threads' edges are quiet on `R` for the bytes** (not
 trusted): each other thread's edge of the spine `sp` over the trace `tr`
-from `s` keeps every byte of the client set `R`. -/
+from `s` keeps every byte of the client set `R`. The corollaries ask it of
+all of `R`, freed storage included; a caller whose other threads reuse freed
+storage narrows `R` to `R x ∧ ¬ freedStore H₀ B₀ F x`, with the same
+conclusion. -/
 def QuietBytes (s : RunState) (tr : List RunStep) (sp : List DelEdge) (R : Nat → Prop) : Prop :=
   ∀ m e i₁, sp[m]? = some (.env e i₁) → ∀ x, R x →
     (cutAt s tr (m + 1)).g.rd x = (cutAt s tr m).g.rd x
@@ -431,9 +435,11 @@ theorem DelWalk.quiet_bytes (hs : OwnDelStart A tid a c p s s₁)
         hwx ⟨w, hT, hF, by omega, by omega⟩
 
 /-- **The survivors' count words at the exit** (not trusted): under the
-premises of `DelWalk.quiet_bytes` but the bytes, each object of the support
-the landing keeps, its count word in `R`, holds the landing's count at the
-exit, changed or not; its word is not freed storage (`not_freedStore_word`). -/
+premises of `DelWalk.quiet_bytes` but the atomic drop's bytes
+(`DeletionBytes`), `QuietBytes` on `R` kept, each object of the support the
+landing keeps, the four bytes of its count word in `R`, holds the landing's
+count at the exit, changed or not; its word is not freed storage
+(`not_freedStore_word`). -/
 theorem DelWalk.quiet_countWord (hs : OwnDelStart A tid a c p s s₁)
     (hw : DelWalk A Ψ Q P tid hf true 0 s₁ tr sp)
     (hpre : DropPreGlobal A s.g.held (single a) s.g.L s.g.D a s.g.V s.g.rd)
