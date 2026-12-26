@@ -739,7 +739,7 @@ LedgerClean
   DelEdge
   DelWalk
   cutAt
-  Lifetime
+  DelLifetime
   liveAt
   lifetimeAt
   DelEdge.runStep

@@ -211,15 +211,21 @@ cannot tell an in-place change from a free and a reallocation at the same
 address within one step, so the identity itself is a definition, and this
 theorem proves only what the endpoints show. That a `some → some` entry is
 one object is the trusted reading of the step definitions (their rows,
-docs/TRUST.md): the model's steps are the runtime's atomic steps, and no
+docs/TRUST.md): each model edge is read at its endpoints as the runtime's
+step (or, as at an ensure's copying branch, its summary of several), and no
 arm frees and reallocates at one address. For an `assumed` edge that
 reading is the trusted interpretation of the edge alone: its kept blocks
 and exclusive changes do not establish the history, nor does
 `BackingKept` for the other arms. The arms' premises that support it: an adopted
 object's address is absent before (`AllocView.publish`, `AllocStep.adopt`'s
-heap premise); a copy's or an ensure's result lies on fresh storage apart
-from the input view (`AllocView.FreshBlock.heap_none`, Runtime.lean), so
-it is absent before the old object is dropped; and the other changes at a
+heap premise); a copy's result, and an ensure's on its copying branch,
+lies on fresh storage apart from the input view
+(`AllocView.FreshBlock.heap_none`, Runtime.lean), so it is absent before
+the old object is dropped, while an ensure of an already exclusive object
+returns its input address and view; the copying branch is one model edge
+summarizing the allocation, the element increments and the drop, so the
+identity is read at the model edge's endpoints, not per runtime action;
+and the other changes at a
 present address are in place (counts, `write`, `slot`, `update`,
 `PendStepX`'s stores, `assumed` at an exclusive object). The proof reads the
 step through its legacy image (`EnvStepX.legacy`): `EnvStepP`'s dichotomy
@@ -351,7 +357,7 @@ def cutAt (s : RunState) (tr : List RunStep) (k : Nat) : RunState :=
 
 /-- An allocation lifetime: an address and the cut at which the object now
 there appeared in the heap (`0`: present at the trace's first cut). -/
-structure Lifetime where
+structure DelLifetime where
   addr : Nat
   birth : Nat
   deriving DecidableEq, Repr
@@ -369,7 +375,7 @@ def liveAt (s : RunState) (tr : List RunStep) (x : Nat) : Nat → Option Nat
     | some _, some _ => liveAt s tr x k
 
 /-- The lifetime at `x` at cut `k`, when `x` is present. -/
-def lifetimeAt (s : RunState) (tr : List RunStep) (x k : Nat) : Option Lifetime :=
+def lifetimeAt (s : RunState) (tr : List RunStep) (x k : Nat) : Option DelLifetime :=
   (liveAt s tr x k).map (⟨x, ·⟩)
 
 theorem liveAt_isSome {s : RunState} {tr : List RunStep} {x : Nat} :
@@ -570,14 +576,20 @@ theorem DelWalk.erase_eq {d d' : Bool} {i i' : Nat} {s : RunState} {tr : List Ru
 
 /-- What a loop label asks of the run it acts on: a discharge or a check at
 the active slot, with no record open, or a landing (`commit`, `finalMT`) at
-the active slot, with the record open by its thread on its child; a free of
+the active slot, with the record open by its thread on its child; a final
+claim (`finalST`, `finalMT`) with the worklist's head packable, as its link
+is written; a free of
 the active source with no record open; a pop of the worklist's head with no
 source active and no record open. A start or an exit is no loop label: it
 meets no guard. -/
 def DelAct.Guard : DelAct → DelRun → Prop
-  | .plainLive _ _ a k _, r | .finalST _ _ a k _, r | .skip _ _ a k _ _, r
+  | .plainLive _ _ a k _, r | .skip _ _ a k _ _, r
   | .check _ _ a k _ _, r => r.active = some (a, k) ∧ r.rel = none
-  | .commit _ t a k w, r | .finalMT _ t a k w, r => r.active = some (a, k) ∧ r.rel = some (t, w)
+  | .finalST _ _ a k _, r =>
+    r.active = some (a, k) ∧ r.rel = none ∧ Packable (r.todo.head?.getD 0)
+  | .commit _ t a k w, r => r.active = some (a, k) ∧ r.rel = some (t, w)
+  | .finalMT _ t a k w, r =>
+    r.active = some (a, k) ∧ r.rel = some (t, w) ∧ Packable (r.todo.head?.getD 0)
   | .free _ _ a, r => (∃ k, r.active = some (a, k)) ∧ r.rel = none
   | .pop _ _ t, r => r.active = none ∧ r.rel = none ∧ r.todo.head? = some t
   | .start .., _ | .finish .., _ => False
@@ -589,9 +601,10 @@ theorem DelStepAt.guard {act : DelAct} {c : Nat → Nat} {s s₁ : GState} {r : 
   cases h with
   | start => simp [DelAct.isLoop] at hl
   | finish => simp [DelAct.isLoop] at hl
-  | plainLive hr' ha hrel | finalST hr' ha hrel | skip hr' ha hrel | check hr' ha hrel
-  | commit hr' ha hrel | finalMT hr' ha hrel =>
+  | plainLive hr' ha hrel | skip hr' ha hrel | check hr' ha hrel | commit hr' ha hrel =>
     simp only [DelAct.idx] at hr; rw [hr] at hr'; cases hr'; exact ⟨ha, hrel⟩
+  | finalST hr' ha hrel _ _ _ _ _ _ _ _ _ _ _ hpk | finalMT hr' ha hrel _ _ _ _ _ _ _ _ _ _ _ hpk =>
+    simp only [DelAct.idx] at hr; rw [hr] at hr'; cases hr'; exact ⟨ha, hrel, hpk⟩
   | free hr' ha hrel =>
     simp only [DelAct.idx] at hr; rw [hr] at hr'; cases hr'; exact ⟨⟨_, ha⟩, hrel⟩
   | pop hr' ha hrel ht =>
@@ -730,7 +743,7 @@ theorem Guarded.paired {r : DelRun} {l : List DelAct} (h : Guarded r l) :
       simp only [List.getElem?_cons_zero, Option.bind_some] at hx
       cases act <;> simp only [DelAct.lands?, reduceCtorEq] at hx
       all_goals (simp only [Option.some.injEq, Prod.mk.injEq] at hx
-                 obtain ⟨rfl, rfl, rfl, rfl⟩ := hx; exact hg)
+                 obtain ⟨rfl, rfl, rfl, rfl⟩ := hx; first | exact hg | exact ⟨hg.1, hg.2.1⟩)
     | succ j =>
       simp only [List.getElem?_cons_succ] at hx
       rcases ih j t a k w hx with ⟨rfl, hact, hrel⟩ | ⟨j', rfl, hj'⟩

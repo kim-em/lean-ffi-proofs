@@ -38,11 +38,14 @@ import LeanObjectModelTests.DelPhase
   initializes the count word to `1` (`AllocStep.init`). Through
   `SeqRD.window_acct` from the open release (`account_reuse`), the account
   holds at the exit cut and its `freeOnce` separates the two lifetimes.
-- **A retirement is a death** (`retire_death`): from the same cut, after
-  the call's free of `Y`, another thread retires `Z` (`AllocStep.retire`),
-  an `OtherStepT` step the walk admits (`walkK`); `Z`'s lifetime
-  `⟨0x80, 0⟩` ends there, `liveAt` `none` after it.
-- **The hand-off, order 2** (`DelAccountHandoff`: `acctM`, `handoff2`):
+- **A retirement is a death** (`retire_death`, `account_retire`): from the
+  same cut, after the call's free of `Y`, another thread retires `Z`
+  (`AllocStep.retire`), an `OtherStepT` step the walk admits (`walkK`);
+  `Z`'s lifetime `⟨0x80, 0⟩` ends there, `liveAt` `none` after it. Through
+  `SeqRD.window_acct` from the open release, the account holds at the exit
+  cut and the cut invariant there at `idle`.
+- **The hand-off, order 2** (`DelAccountHandoff`: `acctM`, `handoff2`,
+  `handoff2_pairs`):
   `DelPhase`'s interleaved run from the call's open release of `R`
   (`DelPhase.cut₀`'s cut, reached from an idle entry by the call's test of
   `R`: `checkR`, `seqCheckR`, `cutEH`), on
@@ -886,6 +889,97 @@ theorem retire_death (rd : ByteReader) :
 
 end Retire
 
+/-! ## The retirement, under the cut invariant -/
+
+section RetireCut
+
+open LeanObjectModelTests.DelPhaseEntry (cutE₃)
+
+variable {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop}
+
+/-- **The retirement trace after the start** (`SeqRD`): the call's free,
+the other thread's retirement of `Z` (a `keep`), the call's exit. -/
+theorem seqK₁ (rd : ByteReader) (hV : V₀.WF A rd) :
+    SeqRD A Ψ Q₀ Q P tid (fun _ => 0) (GRunS.endW [] (σ₃ rd) [stY rd]) (.del 0x40 0) (σ₄ rd)
+      (trK rd) (.base .idle) :=
+  .own (.inr (.inr (.inl ⟨0x40, 0, _, rfl, rfl, rfl, rfl, freeY rd hV⟩)))
+    (fun _ h => by simp [σ₄] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ₄] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ₄] at hw) <|
+  .env (envRetire rd hV) (.inr ⟨.keep, 0x40, 0, 0, rfl, rfl,
+      rf _ _ rfl rfl rfl rfl (by simp [σ₅, e]) (by simp [κ₁, e]), rfl, rfl⟩) <|
+  .own (.inr (.inr (.inr ⟨0x40, 0, rfl, rfl, rfl, rfl, finK rd⟩)))
+    (fun _ h => by simp [κ₁] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, κ₁] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, κ₁] at hw) (.done _ _ _)
+
+/-- The whole retirement trace from the open release. -/
+def trYK (rd : ByteReader) : List RunStep := stY rd :: trK rd
+
+/-- At each of the call's steps no address gains an object. -/
+theorem own_monoK (rd : ByteReader) {c p : Nat → Nat} {u₁ : RunState} :
+    ∀ k, (trYK rd)[k]? = some ⟨true, c, p, u₁⟩ → ∀ b,
+      (cutAt (σ₃ rd) (trYK rd) k).g.V.heap b = none →
+      (cutAt (σ₃ rd) (trYK rd) (k + 1)).g.V.heap b = none
+  | 0, _, _, h => h
+  | 1, _, b, h => freeObj_mono V₁ 0x40 b h
+  | 2, hk, _, _ => by simp [trYK, trK] at hk
+  | 3, _, _, h => h
+  | _ + 4, hk, _, _ => by simp [trYK, trK] at hk
+
+/-- No writer is in flight along it. -/
+theorem cut_nowriterK (rd : ByteReader) :
+    ∀ u ∈ σ₃ rd :: (trYK rd).map RunStep.post, ∀ w, PendingOp.writer w ∉ u.g.pend := by
+  intro u hu w
+  simp only [trYK, stY, trK, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
+    or_false] at hu
+  rcases hu with rfl | rfl | rfl | rfl | rfl <;> simp [σ₃, σ₄, σ₅, κ₁, κ₂]
+
+/-- **The layout obligations at each of the call's steps** (`OwnLayOb`). -/
+theorem ob_trYK (rd : ByteReader) :
+    ∀ pre post c p u₁, trYK rd = pre ++ ⟨true, c, p, u₁⟩ :: post →
+      OwnLayOb A (fun _ => 0) [] [] (RunStep.last (σ₃ rd) pre) u₁ := by
+  intro pre post c p u₁ e
+  have e₀ : cutAt (σ₃ rd) (trYK rd) pre.length = RunStep.last (σ₃ rd) pre := by
+    rw [cutAt, e, List.take_left]
+  have e₁ : cutAt (σ₃ rd) (trYK rd) (pre.length + 1) = u₁ := by
+    rw [cutAt, e, List.take_length_add_append, List.take_succ_cons, List.take_zero,
+      RunStep.last_append]
+  have hk : (trYK rd)[pre.length]? = some ⟨true, c, p, u₁⟩ := by
+    rw [e]; simp
+  have hmem := RunStep.last_mem_cuts (σ₃ rd) pre (⟨true, c, p, u₁⟩ :: post)
+  rw [← e] at hmem
+  refine ⟨(fun _ h => nomatch h), fun b o h h₁ => ?_, fun w hw => absurd hw (cut_nowriterK rd _ hmem w),
+    (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
+  rw [← e₀] at h; rw [← e₁, own_monoK rd _ hk b h] at h₁; cases h₁
+
+/-- **The account across the retirement** (`SeqRD.window_acct` from the
+open release): the account holds at the exit cut, and the cut invariant
+there at `idle`, with `Z`'s lifetime ended at the retirement. -/
+theorem account_retire {rd : ByteReader} (hV : V₀.WF A rd) :
+    AccountAt (σ₄ rd) (trK rd) 0x40
+        ([.loop 0 (.free 0 tid 0x40), .env .keep 0, .finish 0].map DelEdge.erase) 3 ∧
+      (∃ E W : List Nat,
+        PhaseCut A (fun _ => False) (fun _ => False) tid (fun _ => 0) E W (.base .idle) (κ₂ rd)) ∧
+      liveAt (σ₄ rd) (trK rd) 0x80 3 = none := by
+  obtain ⟨-, hr, d, tr₁, tr₂, sp, etr, hw, hend, -, -, hidle, hacc, -⟩ :=
+    SeqRD.window_acct (Ψ := []) (Q₀ := fun _ => False) (Q := fun _ => False) (P := fun _ => False)
+      (W := []) (seqY₀ rd hV) (seqK₁ rd hV) (fun _ h => h) (fun _ h => h.elim) (fun _ => [])
+      (fun pre post c' p' u₁ _ _ e _ => ob_trYK rd pre post c' p' u₁ e)
+      (fun _ _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => rfl)
+      (by have := cutE₃ hV; rwa [endW_E] at this)
+  have wK := walkK (Ψ := []) (Q := fun _ => False) (P := fun _ => False) rd hV
+  have h₂ : tr₂ = [] := by
+    rcases hend with ⟨-, h₂⟩ | ⟨hd, -⟩
+    · exact h₂
+    · rw [etr] at wK; exact hw.done_prefix hd wK hr hr
+  subst h₂
+  rw [List.append_nil] at etr; subst etr
+  obtain ⟨hd, hsp⟩ := hw.erase_eq wK hr hr
+  have hA := hacc 3 (by simp [trK])
+  rw [hsp] at hA
+  exact ⟨hA, ⟨_, _, hidle hd⟩, rfl⟩
+
+end RetireCut
+
 end LeanObjectModelTests.DelAccount
 
 /-! ## The hand-off, order 2: the other thread drops first -/
@@ -1208,6 +1302,31 @@ theorem handoff2 {rd : ByteReader} (hV : Va.WF A rd) :
       spM[11]? = some (.loop 0 (.free 0 tid 0x100)) ∧
       lifetimeAt (σ (m₁ rd)) (trRest rd) 0x100 11 = some ⟨0x100, 0⟩ := by
   refine ⟨by decide, by decide, by rw [(acctM hV).1]; decide, by decide, rfl, rfl⟩
+
+/-- **Order 2, the pairing and the slots read off** (`AccountAt.paired`,
+`slots`, `freeFull` at the exit cut): the exhausting add, label `5`, is
+right after the call's test of `0x100` at the same source and slot, though
+the other thread's drop lies between them on the spine; the discharged
+slots are the root's four, all freed with it (the popped child has none);
+the root's free finds it present with its four slots. -/
+theorem handoff2_pairs {rd : ByteReader} (hV : Va.WF A rd) :
+    (spineActs (spM.map DelEdge.erase))[4]?.bind DelAct.checks? = some (tid, 0x400, 3, 0x100) ∧
+      (spineActs (spM.map DelEdge.erase)).filterMap DelAct.discharges? = expandSlots [(0x400, 4)] ∧
+      ∃ o : Obj, (cutAt (σ (m₁ rd)) (trRest rd) 9).g.V.heap 0x400 = some o ∧ (delRefs o.2).length = 4 := by
+  have hA := (acctM hV).2.2 13 (by decide)
+  have htake : (spM.map DelEdge.erase).take 13 = spM.map DelEdge.erase := rfl
+  obtain ⟨j', hj, hc⟩ := hA.paired 5 tid 0x400 3 0x100 (by rw [htake]; rfl)
+  obtain rfl : j' = 4 := by omega
+  refine ⟨by rwa [htake] at hc, ?_, ?_⟩
+  · have := hA.slots
+    rw [htake] at this
+    rw [this]; decide
+  · obtain ⟨o, ho, hact⟩ := hA.freeFull 9 tid 0x400 (by decide) rfl
+    have h4 : (runOf ⟨some (0x400, 0), [], none⟩ ((spM.map DelEdge.erase).take 9)).active =
+        some (0x400, 4) := by decide
+    rw [h4] at hact
+    simp only [Option.some.injEq, Prod.mk.injEq] at hact
+    exact ⟨o, ho, hact.2.symm⟩
 
 /-- **Counts at the sticky count** (`AccountAt.counts`, from the call's
 test of `0xC0` to its commit): the interval's change at `0xC0` is the sum

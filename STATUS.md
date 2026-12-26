@@ -5006,9 +5006,12 @@ and its exit are on main.
           adoption within the window, where the address-based statement
           fails, the lifetime one holds and the account's `freeOnce`
           separates the two lifetimes; a
-          retirement as a death; the hand-off in both orders through
-          `SeqRD.window_acct` (another thread drops first: the call claims,
-          activates and frees the child; the call commits first: the commit
+          retirement as a death, the account at its exit cut; the hand-off
+          in both orders through `SeqRD.window_acct` (another thread drops
+          first: the call claims, activates and frees the child, the
+          exhausting add paired with the call's test across the other
+          thread's drop, the discharged slots the root's four, freed with
+          it; the call commits first: the commit
           is charged and the child, freed by the other thread's own run, is
           not in the call's frees); counts at the sticky count, in signed,
           byte and raw form, with the range and the test's observed count;
