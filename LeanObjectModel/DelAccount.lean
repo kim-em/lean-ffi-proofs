@@ -861,4 +861,113 @@ theorem PhaseCut.queued_slot_pinned {E W : List Nat} {φ : PhaseRD} {s : RunStat
   rw [delRefs_count] at hpos
   exact hc.1.inv.1.owning_live ho (by rw [h0]; exact hpos)
 
+/-- **An undischarged slot's target keeps its lifetime** (not trusted;
+Codex D): along a walk with the cut invariant at every cut, if from cut
+`m₀` to cut `m₁` (before the exit) slot `j` of source `t` holds `x` and is
+undischarged at every cut (`t` active at a slot `≤ j`, or queued), then `x`
+is present and off `D` at every such cut, and its lifetime at `m₁` is its
+lifetime at `m₀`: the child the slot's discharge acts on is the object the
+snapshot named, across every other thread's edge between. -/
+theorem DelWalk.slot_lifetime {d : Bool} {i : Nat} {s : RunState} {tr : List RunStep}
+    {sp : List DelEdge} (h : DelWalk A Ψ Q P tid hf d i s tr sp) {r : DelRun}
+    (hr : s.g.dels[i]? = some r)
+    (hc : ∀ k ≤ tr.length, ∃ E W φ, PhaseCut A Q P tid hf E W φ (cutAt s tr k))
+    {t j x m₀ m₁ : Nat} (hm : m₀ ≤ m₁) (hm₁ : m₁ ≤ tr.length)
+    (hfin : ∀ e ∈ sp.take m₁, e.isFinish = false)
+    (hslot : ∀ m, m₀ ≤ m → m ≤ m₁ → ∃ o, (cutAt s tr m).g.V.heap t = some o ∧
+      (delRefs o.2)[j]? = some x ∧
+      ((∃ k, (runOf r (sp.take m)).active = some (t, k) ∧ k ≤ j) ∨
+        t ∈ (runOf r (sp.take m)).todo)) :
+    liveAt s tr x m₁ = liveAt s tr x m₀ ∧
+      ∀ m, m₀ ≤ m → m ≤ m₁ → x ∉ (cutAt s tr m).g.D := by
+  have pin : ∀ m, m₀ ≤ m → m ≤ m₁ →
+      ((cutAt s tr m).g.V.heap x).isSome ∧ x ∉ (cutAt s tr m).g.D := by
+    intro m h₀ h₁
+    obtain ⟨o, ho, hx, hst⟩ := hslot m h₀ h₁
+    obtain ⟨E, W, φ, hcm⟩ := hc m (by omega)
+    have hrm := h.run_at hr m (fun e he => hfin e (by
+      have e' : sp.take m = (sp.take m₁).take m := by rw [List.take_take, Nat.min_eq_left h₁]
+      rw [e'] at he; exact List.mem_of_mem_take he))
+    rcases hst with ⟨k, hact, hk⟩ | ht
+    · exact hcm.active_slot_pinned hrm hact ho hk hx
+    · exact hcm.queued_slot_pinned hrm ht ho (List.mem_of_getElem? hx)
+  exact ⟨liveAt_stable hm fun m h₀ h₁ => (pin m h₀ h₁).1, fun m h₀ h₁ => (pin m h₀ h₁).2⟩
+
+/-! ## No lifetime is freed twice -/
+
+/-- A lifetime is born no later than the cut it is read at. -/
+theorem liveAt_le {s : RunState} {tr : List RunStep} {x : Nat} :
+    ∀ {k b : Nat}, liveAt s tr x k = some b → b ≤ k
+  | 0, b, h => by
+    simp only [liveAt] at h; split at h <;> simp_all
+  | k + 1, b, h => by
+    simp only [liveAt] at h
+    split at h
+    · cases h
+    · cases h; exact Nat.le_refl _
+    · exact Nat.le_succ_of_le (liveAt_le h)
+
+/-- After the object at `x` is gone at cut `m + 1`, every lifetime at `x`
+read later is born after `m`. -/
+theorem liveAt_after_death {s : RunState} {tr : List RunStep} {x m : Nat}
+    (hd : (cutAt s tr (m + 1)).g.V.heap x = none) :
+    ∀ {k b : Nat}, m < k → liveAt s tr x k = some b → m < b
+  | 0, _, hk, _ => absurd hk (Nat.not_lt_zero _)
+  | k + 1, b, hk, h => by
+    rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hk) with hlt | rfl
+    · simp only [liveAt] at h
+      split at h
+      · cases h
+      · cases h; omega
+      · exact liveAt_after_death hd hlt h
+    · simp only [liveAt, hd] at h; cases h
+
+/-- **Two charges at `x` across a death are to different lifetimes**: if
+the object at `x` is gone at cut `m + 1`, a lifetime read at or before `m`
+and one read after `m` differ. -/
+theorem liveAt_ne_of_death {s : RunState} {tr : List RunStep} {x m k k' b b' : Nat}
+    (hd : (cutAt s tr (m + 1)).g.V.heap x = none) (hk : k ≤ m) (hk' : m < k')
+    (h : liveAt s tr x k = some b) (h' : liveAt s tr x k' = some b') : b ≠ b' := by
+  have := liveAt_le h
+  have := liveAt_after_death hd hk' h'
+  omega
+
+/-- The call's free leaves the freed address empty. -/
+theorem OwnDelLoop.free_gone {i i' t a : Nat} {s s₁ : RunState}
+    (h : OwnDelLoop A tid i (.free i' t a) s s₁) : s₁.g.V.heap a = none := by
+  obtain ⟨-, -, -, hV, -⟩ := h.effect
+  rw [hV]; simp [DelAct.viewAfter, AllocView.freeObj, LeanHeap.erase]
+
+/-- **A free edge of the spine leaves its address empty at the next cut.** -/
+theorem DelWalk.free_gone {d : Bool} {i : Nat} {s : RunState} {tr : List RunStep}
+    {sp : List DelEdge} (h : DelWalk A Ψ Q P tid hf d i s tr sp) :
+    ∀ {m j i' t a : Nat}, sp[m]? = some (.loop j (.free i' t a)) →
+      (cutAt s tr (m + 1)).g.V.heap a = none := by
+  induction h with
+  | stop => intro m _ _ _ _ hm; simp at hm
+  | finish => intro m _ _ _ _ hm; cases m <;> simp at hm
+  | loop hl _ ih =>
+    intro m _ _ _ _ hm
+    cases m with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq, DelEdge.loop.injEq] at hm
+      obtain ⟨rfl, rfl⟩ := hm
+      simpa [cutAt, RunStep.last] using hl.free_gone
+    | succ m => simpa [cutAt, RunStep.last] using ih (by simpa using hm)
+  | env _ _ _ _ _ ih =>
+    intro m _ _ _ _ hm
+    cases m with
+    | zero => simp at hm
+    | succ m => simpa [cutAt, RunStep.last] using ih (by simpa using hm)
+
+/-- **No lifetime is freed twice** (not trusted): a free edge of a walk's
+spine at edge `m` and any later charge at the same address, at a cut
+`m' > m` (another free there among them), are to different lifetimes. An address may be freed twice in one window,
+reallocated and claimed between; its lifetimes cannot. -/
+theorem DelWalk.free_lifetimes_ne {d : Bool} {i : Nat} {s : RunState} {tr : List RunStep}
+    {sp : List DelEdge} (h : DelWalk A Ψ Q P tid hf d i s tr sp) {m m' j i₁ t a b b' : Nat}
+    (hmm : m < m') (hm : sp[m]? = some (.loop j (.free i₁ t a)))
+    (hb : liveAt s tr a m = some b) (hb' : liveAt s tr a m' = some b') : b ≠ b' :=
+  liveAt_ne_of_death (h.free_gone hm) (Nat.le_refl _) hmm hb hb'
+
 end LeanObjectModel
