@@ -1602,6 +1602,26 @@ theorem rawCount_some_neg {rc : Int} {n : Nat} (h : rc < 0) (hn : rawCount rc = 
   · cases hn; omega
   · cases hn
 
+/-- The global invariant's reading of a single-threaded count: itself. -/
+theorem rawCount_some_pos {rc : Int} {n : Nat} (h : 0 < rc) (hn : rawCount rc = some n) :
+    (n : Int) = rc := by
+  unfold rawCount at hn
+  simp only [h, ite_true, Option.some.injEq] at hn
+  subst hn; omega
+
+/-- Any count the global invariant reads is read as its magnitude. -/
+theorem rawCount_some_natAbs {rc : Int} {n : Nat} (hn : rawCount rc = some n) :
+    (n : Int) = rc.natAbs := by
+  by_cases h : 0 < rc
+  · rw [rawCount_some_pos h hn]; omega
+  · have h' : rc < 0 := by
+      unfold rawCount at hn
+      simp only [h, ite_false] at hn
+      split at hn
+      · omega
+      · cases hn
+    rw [rawCount_some_neg h' hn]; omega
+
 /-! ## The account at a cut -/
 
 theorem DelEdge.erase_eq_free {e : DelEdge} {t a : Nat} (h : e.erase = .loop 0 (.free 0 t a)) :
@@ -1639,7 +1659,8 @@ clause in terms of the erased spine and the cuts alone:
   reads is the `m_rc` word's bytes at its cut; from any earlier cut, the
   count of a present object and the ledger count of any row changed by the
   edges' charges, the own ones exact (`AccountAt.counts_raw`: the same in
-  the global invariant's reading of a multi-threaded count). -/
+  the global invariant's reading of a multi-threaded count; `counts_raw_pos`,
+  `counts_raw_abs`: of a single-threaded one, and in general). -/
 structure AccountAt (s : RunState) (tr : List RunStep) (a : Nat) (es : List DelEdge) (k : Nat) :
     Prop where
   run : (∀ e ∈ es.take k, e.isFinish = false) →
@@ -1852,6 +1873,34 @@ theorem AccountAt.counts_raw {s : RunState} {tr : List RunStep} {a : Nat} {es : 
   have := hA.counts m hm x hp
   rw [rawCount_some_neg hnk hrk, rawCount_some_neg hnm hrm]
   omega
+
+/-- **The counts in the raw form, single-threaded** (not trusted): where a
+present object's count is single-threaded at both ends of an interval, the
+global invariant's reading of it changes by the edges' charges. -/
+theorem AccountAt.counts_raw_pos {s : RunState} {tr : List RunStep} {a : Nat} {es : List DelEdge}
+    {k : Nat} (hA : AccountAt s tr a es k) {m x nm nk : Nat} (hm : m ≤ k)
+    (hp : ∀ n, m ≤ n → n ≤ k → ((cutAt s tr n).g.V.heap x).isSome)
+    (hpm : 0 < rcAt s tr x m) (hpk : 0 < rcAt s tr x k)
+    (hrm : rawCount (rcAt s tr x m) = some nm) (hrk : rawCount (rcAt s tr x k) = some nk) :
+    (nk : Int) - nm = ((List.range' m (k - m)).map (edgeDelta s tr es x)).sum := by
+  have := hA.counts m hm x hp
+  rw [rawCount_some_pos hpk hrk, rawCount_some_pos hpm hrm]
+  omega
+
+/-- **The counts in the raw form, in general** (not trusted): wherever the
+global invariant reads a present object's count at both ends of an
+interval, its readings are the counts' magnitudes, and the counts differ by
+the edges' charges. Across a change of sign the readings' difference is
+that of the magnitudes, not a sum of the charges: the call's own charges
+keep the sign (`plainLive` from above `1`, `commit` from below `-1`), so
+only another thread's edge changes it. -/
+theorem AccountAt.counts_raw_abs {s : RunState} {tr : List RunStep} {a : Nat} {es : List DelEdge}
+    {k : Nat} (hA : AccountAt s tr a es k) {m x nm nk : Nat} (hm : m ≤ k)
+    (hp : ∀ n, m ≤ n → n ≤ k → ((cutAt s tr n).g.V.heap x).isSome)
+    (hrm : rawCount (rcAt s tr x m) = some nm) (hrk : rawCount (rcAt s tr x k) = some nk) :
+    (nm : Int) = (rcAt s tr x m).natAbs ∧ (nk : Int) = (rcAt s tr x k).natAbs ∧
+      rcAt s tr x k - rcAt s tr x m = ((List.range' m (k - m)).map (edgeDelta s tr es x)).sum :=
+  ⟨rawCount_some_natAbs hrm, rawCount_some_natAbs hrk, hA.counts m hm x hp⟩
 
 /-- **The account depends only on the erased spine** (not trusted; the
 bare-trace corollary): two walks over one trace from cursors holding the

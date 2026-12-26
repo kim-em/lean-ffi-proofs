@@ -4969,7 +4969,9 @@ and its exit are on main.
           (`DelWalk.count_bytes`), and each count and ledger entry's change
           the sum of its edges' charges (a label's own delta, another
           thread's actual change), and in the global invariant's reading of
-          a multi-threaded count minus that sum (`AccountAt.counts_raw`). At
+          a multi-threaded count minus that sum (`AccountAt.counts_raw`), of
+          a single-threaded one that sum (`AccountAt.counts_raw_pos`), and in
+          general the counts' magnitudes (`AccountAt.counts_raw_abs`). At
           the exit the frees are the root followed by the activations.
           Labels are fixed by the pre-state and the run (`label_unique`),
           and a step's effect is the label's (`DelStepAt.effect`);
