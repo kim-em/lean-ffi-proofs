@@ -4845,19 +4845,25 @@ and its exit are on main.
         no premise: the held reference gives it (`GlobalCount.held_live`).
         `DropPreGlobal.exists_decRefCold`: from `DropPreGlobal`, a
         `DecRefCold` `.ok` outcome, at every root count. Decided: no
-        premise on the root's count, because `decRefCold` returns a count
-        at every other count, and the root restriction stays with the
-        conversion to `DecRef` (`DropPreGlobal.decRefCold_skips`). The
+        premise on the root's count, because the model's `decRefCold`
+        returns a count at every other count, and the root restriction
+        stays with the conversion to `DecRef`
+        (`DropPreGlobal.decRefCold_skips`). This is the model's totality:
+        the runtime's direct call on a single-threaded count above `1` is
+        outside its contract (`DecRefColdPre`) and asserts
+        (`lean_is_never_freed`, lean.h:694-697). The
         proof simulates `delLoop` slot by slot (`scan_sim`, `run_sim`),
         the drops paid to each object counted per scanned slot, and
         bounds them by the count (`dropBudget`), so no object is queued
         twice and the loop ends within the support's length of iterations.
         Tests (`tests/LeanObjectModelTests/DropTotal.lean`): the loop's
         LIFO order, two equal slots, a survivor's count and a surviving
-        cycle, the outcome at `DropGlobal`'s pending-copy fixture; and a
-        negative for each premise, the others holding and no `Deletion`
-        existing (`N₁`, `N₂`: the ledger condition's target and source
-        restrictions; `N₃`: the held reference; `N₄`: the final drop).
+        cycle, the outcome at `DropGlobal`'s pending-copy fixture, the
+        outcomes that delete nothing (a box at `-2` moved to `-1`, at `2`
+        left unchanged); and a negative for each premise, the others
+        holding and no `Deletion` existing (`N₀`: the global count; `N₁`,
+        `N₂`: the ledger condition's target and source restrictions;
+        `N₃`: the held reference; `N₄`: the final drop).
         `delRefs_count` moves to `LeanObjectModel/RuntimeFacts.lean`.
       - DEL-INTERLEAVED-CMP (DEL-INTERLEAVED; unblocked: its headline
         result takes the `.ok` outcome from `DropPreGlobal.exists_decRefCold`):

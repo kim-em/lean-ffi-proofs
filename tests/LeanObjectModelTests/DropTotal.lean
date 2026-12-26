@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import LeanObjectModel
 import LeanObjectModelTests.GlobalInv
 import LeanObjectModelTests.DropGlobal
+import LeanObjectModelTests.GetSplit
 
 /-!
 # The cold drop returns in its domain, on small heaps
@@ -26,7 +27,11 @@ import LeanObjectModelTests.DropGlobal
   (`outcome_copy`); and the three arms of `decRefCold`: free at `-1`,
   move at `-2`, leave at `2` (`cold_arms`), the last why the theorem has
   no premise on the root's count.
+- **The outcomes that delete nothing**: at a box at `-2` the outcome
+  writes `-1` (`outcome_move`); at `2` it leaves the view and the bytes
+  (`outcome_leave`).
 - **Each premise of `Deletion.exists_of_globalCount` is needed**:
+  - the global count (`N₀`): `a → [c, c]`, both at `-1`, no ledger entry;
   - the ledger premise's target restriction (`N₁`): `a → [c, c]`, both at
     `-1`, with a pending increment on `c`. The global count holds; the
     loop queues `c` twice (`[a, c, c]`), so no deletion exists;
@@ -117,10 +122,88 @@ theorem outcome_copy {rd : ByteReader} (hV : DropGlobal.V.WF .aarch64_va48 rd) :
   (DropGlobal.pre hV).exists_decRefCold
 
 /-- `decRefCold`'s arms: it frees at `-1`, moves `-2` to `-1`, and leaves
-a single-threaded `2` (`lean_dec_ref_cold` is not called there, but its
-outcome exists). -/
+a single-threaded `2`. The contract excludes a direct call at a
+single-threaded count above `1`; the model's outcome there exists and
+changes nothing (`outcome_leave`). -/
 theorem cold_arms : decRefCold (-1) = none ∧ decRefCold (-2) = some (-1) ∧ decRefCold 2 = some 2 := by
   decide
+
+/-! ### The outcomes that delete nothing
+
+A box at `0x40` (`RelySteps.box`), at count `R`, held twice by threads,
+beside a persistent ref whose slot is null (`GetSplit`'s `Vw R gx0`). Nothing
+refers to the box, so the drop can exhaust nothing (`noEx`), and the drop of
+one held reference is in the domain at `R = -2` and `R = 2` (`pre_box`).
+At `-2` the outcome writes the count `-1` (`outcome_move`); at `2` it leaves
+the view and the bytes (`outcome_leave`). -/
+
+open LeanObjectModelTests.GetSplit (Vw lw gx0 gx0_extent rdR countWord_Vw setRc_Vw)
+
+theorem edges_zero {H : LeanHeap} {c : Nat} (h : ∀ b ob, H b = some ob → ob.2.refs.count c = 0) :
+    ∀ R : List Nat, edgesFrom H R c = 0
+  | [] => rfl
+  | b :: R => by
+    rw [edgesFrom_cons, edges_zero h R]
+    cases hb : H b with
+    | none => rfl
+    | some ob => simp [h b ob hb]
+
+theorem noEx (R : Int) (hk : ∀ p ∈ lw R gx0, (rcKind p.2.1.rc).logical.all (fun n => 1 < n))
+    (he : ∀ p ∈ lw R gx0, ∀ q ∈ lw R gx0, p.2.2.refs.count q.1 = 0) (c : Nat) :
+    ¬ DropExhausts (Vw R gx0).heap 0x40 c := fun h => by
+  cases h with
+  | mk R' ho hn _ _ hle =>
+    have hm := mem_of_lookup (l := lw R gx0) ho
+    have h1 := hk _ hm
+    simp only [hn, Option.all_some, decide_eq_true_eq] at h1
+    rw [edges_zero (H := (Vw R gx0).heap) (fun b ob hb => he _ (mem_of_lookup (l := lw R gx0) hb) _ hm) R'] at hle
+    split at hle <;> omega
+
+theorem pre_box (R : Int) (hR : RcRange R) (hc : Check (lw R gx0) [(0x40, 2)] [] [])
+    (hk : ∀ p ∈ lw R gx0, (rcKind p.2.1.rc).logical.all (fun n => 1 < n))
+    (he : ∀ p ∈ lw R gx0, ∀ q ∈ lw R gx0, p.2.2.refs.count q.1 = 0) :
+    DropPreGlobal .aarch64_va48 (heldOf [(0x40, 2)]) (heldOf [(0x40, 1)]) [] [] 0x40 (Vw R gx0) (rdR R) := by
+  refine ⟨⟨globalCount_of_check hc, fun _ h => by cases h⟩, fun q => ?_, by decide,
+    DropLedgerOK.nil _ _, fun c hc => ?_, fun c hc => absurd hc (noEx R hk he c)⟩
+  · simp only [heldOf, List.lookup]
+    by_cases e : q = 0x40
+    · subst e; decide
+    · simp [beq_false_of_ne e]
+  · rcases hc with rfl | ⟨b, -, hb, -⟩
+    · exact countWord_Vw (rd := fun _ => none) R gx0 gx0_extent hR
+    · exact absurd hb (noEx R hk he b)
+
+theorem pre_move : DropPreGlobal .aarch64_va48 (heldOf [(0x40, 2)]) (heldOf [(0x40, 1)]) [] [] 0x40
+    (Vw (-2) gx0) (rdR (-2)) :=
+  pre_box (-2) (by unfold RcRange; decide) (by decide) (by decide) (by decide)
+
+theorem pre_leave : DropPreGlobal .aarch64_va48 (heldOf [(0x40, 2)]) (heldOf [(0x40, 1)]) [] [] 0x40
+    (Vw 2 gx0) (rdR 2) :=
+  pre_box 2 (by unfold RcRange; decide) (by decide) (by decide) (by decide)
+
+/-- **At `-2` the outcome moves the count to `-1`**: it exists, and every
+such outcome has the box at `-1`. -/
+theorem outcome_move : (∃ V' rd', DecRefCold 0x40 (Vw (-2) gx0) (rdR (-2)) (.ok (V', rd'))) ∧
+    ∀ V' rd', DecRefCold 0x40 (Vw (-2) gx0) (rdR (-2)) (.ok (V', rd')) →
+      V'.heap 0x40 = some (RelySteps.box (-1)) := by
+  refine ⟨pre_move.exists_decRefCold, fun V' rd' h => ?_⟩
+  obtain ⟨o, ho, h⟩ := h
+  cases ho
+  rw [show decRefCold (RelySteps.box (-2)).1.rc = some (-1) by decide] at h
+  simp only [show ((-1 : Int) = (RelySteps.box (-2)).1.rc) = False by decide, ite_false] at h
+  obtain ⟨o', ho', rfl, -, -⟩ := h
+  cases ho'
+  show (Vw (-2) gx0).heap.setRc 0x40 (-1) 0x40 = _
+  rw [setRc_Vw]; rfl
+
+/-- **At `2` the outcome leaves the view and the bytes**. -/
+theorem outcome_leave : (∃ V' rd', DecRefCold 0x40 (Vw 2 gx0) (rdR 2) (.ok (V', rd'))) ∧
+    ∀ V' rd', DecRefCold 0x40 (Vw 2 gx0) (rdR 2) (.ok (V', rd')) → V' = Vw 2 gx0 ∧ rd' = rdR 2 := by
+  refine ⟨pre_leave.exists_decRefCold, fun V' rd' h => ?_⟩
+  obtain ⟨o, ho, h⟩ := h
+  cases ho
+  rw [show decRefCold (RelySteps.box 2).1.rc = some 2 by decide] at h
+  simpa only [show ((2 : Int) = (RelySteps.box 2).1.rc) = True from eq_true rfl, ite_true] using h
 
 /-! ## Each premise is needed -/
 
@@ -146,6 +229,20 @@ theorem exhN : DropExhausts HN 0x100 0x200 :=
       simp only [List.mem_singleton] at hb; subst hb
       exact .mk (n := 1) [] rfl (by decide) List.nodup_nil (by simp) (by decide))
     (by decide)
+
+/-- **The global count** (`N₀`): the same heap with no ledger entry, so
+`c`'s count `1` is below its two references; the ledger premise holds
+(vacuously), the root is held and at its final drop, and no deletion
+exists. -/
+theorem N₀ : ¬ GlobalCount HN (heldOf [(0x100, 1)]) [] [] ∧ DropLedgerOK [] HN 0x100 ∧
+    1 ≤ heldOf [(0x100, 1)] 0x100 ∧ (∀ o, HN 0x100 = some o → decRef o.1.rc = none) ∧
+    ¬ ∃ F H', Deletion HN 0x100 F H' :=
+  ⟨fun h => by
+      have := h.count_eq (T := [0x100, 0x200]) ⟨by decide, fun a ha => lookup_isSome_mem (l := lN) ha⟩
+        (a := 0x200) (n := 1) rfl (by simp) (by decide)
+      revert this; decide,
+    DropLedgerOK.nil _ _, by decide, fun o ho => by cases ho; decide,
+    fun ⟨_, _, h⟩ => no_deletionN h⟩
 
 /-- **The ledger's target restriction** (`N₁`): a pending increment on
 `c`. The global count holds, the root is held and at its final drop, the

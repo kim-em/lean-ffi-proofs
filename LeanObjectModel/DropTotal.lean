@@ -20,9 +20,15 @@ theorems say it always returns, over the global invariant:
   survives with a count.
 - `DropPreGlobal.exists_decRefCold`: from the drop's domain
   (`DropPreGlobal`), `DecRefCold` has an `.ok` outcome. There is no
-  premise on the root's count: at a count other than `1` and `-1`
-  `decRefCold` returns a count, unchanged or moved (`DropPreGlobal.decRefCold_skips`
-  keeps its root premise, which is the conversion to `DecRef`'s).
+  premise on the root's count: at a count other than `1` and `-1` the
+  model's `decRefCold` returns a count, unchanged or moved
+  (`DropPreGlobal.decRefCold_skips` keeps its root premise, which is the
+  conversion to `DecRef`'s). That is the model's totality, not the
+  runtime's: a direct call of the pinned `lean_dec_ref_cold` on a
+  single-threaded count above `1` reaches `lean_is_never_freed`
+  (object.cpp:472-473), whose `assert(!lean_is_st(o))` (lean.h:694-697)
+  stops it in a build with assertions, and the runtime contract excludes
+  that call (PLAN.md's `lean_dec_ref_cold` row; `DecRefColdPre`).
 
 The proof of the first is a forward simulation of `delLoop`. At each point
 of the loop, the drops paid to an object `c` are one per reference from the
@@ -426,9 +432,11 @@ theorem decN_fix {rc : Int} (h : decRef rc = some rc) : ∀ k, decN rc k = some 
 
 /-- **`lean_dec_ref_cold` returns in its domain** (not trusted): from the
 drop's domain over the global invariant (`DropPreGlobal`), `DecRefCold` has
-an `.ok` outcome, at every count of the root. At a count it leaves
-(persistent, sticky, frozen, or single-threaded above `1`) the view and
-bytes are unchanged; at one it moves (`rc + 1` in the multi-threaded band)
+an `.ok` outcome, at every count of the root (in the model: a direct call
+of the runtime's on a single-threaded count above `1` is outside its
+contract, `DecRefColdPre`, and asserts, lean.h:694-697). At a count it
+leaves (persistent, sticky, frozen, or single-threaded above `1`) the view
+and bytes are unchanged; at one it moves (`rc + 1` in the multi-threaded band)
 the root's count word is written (`DropCountWords`); at `1` or `-1` the
 deletion runs (`Deletion.exists_of_globalCount`), and the bytes are the
 old ones with each changed survivor's count word written: each such
