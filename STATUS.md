@@ -4896,15 +4896,16 @@ and its exit are on main.
           own edges at the moving cursor (`LeanObjectModel/DelFrame.lean`).
           `OwnDelLoop.frameAt`, `OwnDelStart.frameAt`,
           `OwnDelFinish.frameAt`: what each own edge keeps and changes at
-          the call's run `i`, coarsely (the per-label effects are
-          DEL-CMP-ACCOUNT's), the bytes off its region kept
+          the call's run `i`, coarsely but for `free`, whose object, the
+          run's active source, is shown allocated and backed before it (the
+          other per-label effects are DEL-CMP-ACCOUNT's), the bytes off its region kept
           (`DelAct.WritesAt`, `DelStepAt.rd_off`). `SeqRD.delCursor`:
-          another thread's edge moves the call's run to the cursor of the
-          edit `EnvE_RDAt` admits, which with equal runs need not be the
+          another thread's edge, with its step, moves the call's run to the
+          cursor of the edit `EnvE_RDAt` admits, which with equal runs need not be the
           other thread's action's.
           `SeqRD.ownFrame`: an own edge at phase `del a i` is a loop step or
           the exit at `i`. `OwnDelLoop.landing`: the step at an open record
-          is the add (`commit`, at any count in `(LEAN_RC_STUCK_ST, -1)`,
+          is, at the record's source slot, the add (`commit`, at any count in `(LEAN_RC_STUCK_ST, -1)`,
           at or below `LEAN_RC_STICKY_DROP` included) or `finalMT`, and
           `landing_not_decRef`: at or below `LEAN_RC_STICKY_DROP` a fresh
           `decRef` does not add one, so the add after a passed test is not

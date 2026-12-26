@@ -79,8 +79,8 @@ theorem frame_freeY (rd : ByteReader) (hV : V₀.WF A rd) :
       (σ₅ rd).g.rd 0x50 = (σ₄ rd).g.rd 0x50 := by
   obtain ⟨-, -, -, -, -, -, -, -, -, ⟨x, hx⟩, hh, hb⟩ := OwnDelLoop.frameAt (freeY rd hV)
   refine ⟨by rw [hx, List.getElem?_set_ne (by decide)], ?_, hb 0x50 notWrites_freeY⟩
-  rcases hh with ⟨hbl, -⟩ | ⟨b, ⟨_, _, hact⟩, h, -⟩
-  · exact absurd hbl (show ¬ V₂.blocks = V₁.blocks by decide)
+  rcases hh with ⟨⟨hnf, -⟩, -⟩ | ⟨b, o, ⟨_, _, hact⟩, -, -, -, h, -⟩
+  · exact (hnf _ _ _ rfl).elim
   · cases hact
     exact h
 
@@ -104,7 +104,7 @@ theorem tailPush (rd : ByteReader) (hV : V₀.WF A rd) :
 call's run, empty, is there after it. -/
 theorem cursor_push (rd : ByteReader) (hV : V₀.WF A rd) :
     ∃ (ed : DelsEdit) (i₁ : Nat), ed.cursor 0 = some i₁ ∧ i₁ = 1 ∧ (σ₈ rd).g.dels[i₁]? = some e := by
-  obtain ⟨ed, i₁, hc, -, hr, -⟩ := SeqRD.delCursor (tailPush (Ψ := []) (Q₀ := T) (Q := T) (P := T) rd hV)
+  obtain ⟨-, ed, i₁, hc, -, hr, -⟩ := SeqRD.delCursor (tailPush (Ψ := []) (Q₀ := T) (Q := T) (P := T) rd hV)
     (show (σ₇ rd).g.dels[0]? = some e from rfl)
   refine ⟨ed, i₁, hc, ?_, hr⟩
   have hlen : i₁ < 2 := by
@@ -158,7 +158,7 @@ gives the call's exit at `1`, not at `0`, where `Z`'s run is. -/
 theorem cursor_own (rd : ByteReader) (hV : V₀.WF A rd) :
     ∃ (ed : DelsEdit) (i₁ : Nat), ed.cursor 0 = some i₁ ∧ i₁ = 1 ∧
       OwnDelFinish A tid i₁ (σ₈ rd) (σ₈f rd) := by
-  obtain ⟨ed, i₁, hc, -, hr, rest⟩ :=
+  obtain ⟨-, ed, i₁, hc, -, hr, rest⟩ :=
     SeqRD.delCursor (tailFin (Ψ := []) (Q₀ := T) (Q := T) (P := T) rd hV)
       (show (σ₇ rd).g.dels[0]? = some e from rfl)
   have h1 : i₁ = 1 := by
@@ -190,7 +190,7 @@ theorem identity_boundary (rd : ByteReader) :
   refine ⟨(boundary_erase0 (Ψ := []) (Q := T) (P := T) rd).2, ?_, ?_, ?_⟩
   · obtain ⟨h0, h1, -⟩ := boundary_same rd
     exact h0.trans h1.symm
-  · obtain ⟨ed, i₁, hc, happ, hr, -⟩ :=
+  · obtain ⟨-, ed, i₁, hc, happ, hr, -⟩ :=
       SeqRD.delCursor (boundary_erase1 (Ψ := []) (Q₀ := T) (Q := T) (P := T) rd).2.2.2
         (show (σ₅ rd).g.dels[0]? = some e from rfl)
     exact ⟨ed, i₁, hc, happ, hr⟩
@@ -228,11 +228,12 @@ sequenced run from entry (`prefixQ₃`): the call tests the child `0xC0` at
 increment (its test, then its landing) takes the count to
 `LEAN_RC_STICKY_DROP`, and the call's own edge from there, split off
 `prefixQ₃` at its last cut (`GRunS.SeqOn.append_iff`), is, by
-`OwnDelLoop.landing`, a `commit` at that count making it
-`LEAN_RC_STICKY_DROP + 1`; a fresh `decRef` there would not. -/
+`OwnDelLoop.landing`, a `commit` at the record's slot (the root `0x400`'s
+slot `2`) at that count making it `LEAN_RC_STICKY_DROP + 1`; a fresh
+`decRef` there would not. -/
 theorem landing_sticky {rd : ByteReader} (hV : Va.WF A rd) :
-    (∃ i' t' b k ow, (m₅ rd).V.heap 0xC0 = some ow ∧ ow.1.rc = Layout.rcStickyDrop ∧
-        OwnDelLoop A tid 0 (.commit i' t' b k 0xC0) (σ (m₅ rd)) (σ (m₆ rd)) ∧
+    (∃ i' t' ow, (m₅ rd).V.heap 0xC0 = some ow ∧ ow.1.rc = Layout.rcStickyDrop ∧
+        OwnDelLoop A tid 0 (.commit i' t' 0x400 2 0xC0) (σ (m₅ rd)) (σ (m₆ rd)) ∧
         RcUpdate (fun rc => rc + 1) 0xC0 (m₅ rd).V (m₅ rd).rd (m₆ rd).V (m₆ rd).rd) ∧
       decRef Layout.rcStickyDrop ≠ some (Layout.rcStickyDrop + 1) := by
   obtain ⟨act, hl⟩ : ∃ act, OwnDelLoop A tid 0 act (σ (m₅ rd)) (σ (m₆ rd)) := by
@@ -263,9 +264,11 @@ theorem landing_sticky {rd : ByteReader} (hV : Va.WF A rd) :
   refine ⟨?_, landing_not_decRef (Int.le_refl _)⟩
   rcases OwnDelLoop.landing hl
       (show (m₅ rd).dels[0]? = some ⟨some (0x400, 2), [], some (tid, 0xC0)⟩ from rfl) rfl with
-    ⟨i', t', b, k, ow, hact, hwo, -, -, hup⟩ | ⟨_, _, _, _, ow, -, hwo, h1, -⟩
-  · subst hact
-    refine ⟨i', t', b, k, ow, hwo, ?_, hl, hup⟩
+    ⟨a, k, o, ha, -, -, ⟨i', t', ow, hact, hwo, -, -, hup⟩ | ⟨_, _, ow, -, hwo, h1, -⟩⟩
+  · simp at ha
+    obtain ⟨rfl, rfl⟩ := ha
+    subst hact
+    refine ⟨i', t', ow, hwo, ?_, hl, hup⟩
     rw [h0] at hwo
     cases hwo
     rfl
