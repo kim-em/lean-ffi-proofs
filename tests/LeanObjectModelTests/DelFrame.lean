@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import LeanObjectModel
 import LeanObjectModelTests.OwnDelSeq
 import LeanObjectModelTests.OwnDelRun
+import LeanObjectModelTests.DelRecord
 
 /-!
 # Tests for `DelFrame`: the call's own deletion edges at the moving cursor
@@ -24,17 +25,21 @@ On the merged sequenced runs from entry:
 - **The own edge is the loop step at the cursor** (`own_freeY`): from the
   cut after the call's start, `SeqRD.ownFrame` gives the call's free as a
   loop step at `0`.
+- **The own edge after a push is at the moved cursor** (`cursor_own`):
+  after the other thread's start of `Z`, the call's exit is at `1`, `Z`'s
+  run at `0`.
 - **Equal lists do not identify the erased run** (`identity_boundary`):
   at the boundary of `OwnDelSeq`, two empty runs, the other thread's
   finish leaves the list either erase would leave (`boundary_same`) and
   is no erase of the call's run (`boundary_erase0`); the call's run after it
-  is fixed by the cursor (`SeqRD.delCursor`), not by the lists.
+  is fixed by the cursor (`SeqRD.delCursor`), not by the lists, and the
+  only edit with a cursor there is the erase at `1`.
 - **The add after a passed test is not a fresh drop** (`landing_sticky`),
-  at `OwnDelRun`'s run: the call tests the child at
+  on `DelRecord`'s sequenced run: the call tests the child at
   `LEAN_RC_STICKY_DROP + 1`, another thread's split increment takes it to
-  `LEAN_RC_STICKY_DROP`, and the call's next step is the add
+  `LEAN_RC_STICKY_DROP`, and the call's next own edge is the add
   (`OwnDelLoop.landing`): `commit`, the count becoming
-  `LEAN_RC_STICKY_DROP + 1`, where a fresh `decRef` would leave it
+  `LEAN_RC_STICKY_DROP + 1`, which a fresh `decRef` would not give
   (`landing_not_decRef`). The commit writes the child's count word and not
   the byte after it (`commit_bytes`).
 -/
@@ -74,12 +79,10 @@ theorem frame_freeY (rd : ByteReader) (hV : V₀.WF A rd) :
       (σ₅ rd).g.rd 0x50 = (σ₄ rd).g.rd 0x50 := by
   obtain ⟨-, -, -, -, -, -, -, -, -, ⟨x, hx⟩, hh, hb⟩ := OwnDelLoop.frameAt (freeY rd hV)
   refine ⟨by rw [hx, List.getElem?_set_ne (by decide)], ?_, hb 0x50 notWrites_freeY⟩
-  rcases hh with ⟨hbl, -⟩ | ⟨b, h, -, hD, -⟩
+  rcases hh with ⟨hbl, -⟩ | ⟨b, ⟨_, _, hact⟩, h, -⟩
   · exact absurd hbl (show ¬ V₂.blocks = V₁.blocks by decide)
-  · have hb' : b = 0x40 := Classical.byContradiction fun hne => by
-      change ([] : List Nat) = [0x40].erase b at hD
-      simp [Ne.symm hne] at hD
-    rw [h, hb']
+  · cases hact
+    exact h
 
 /-- **Another thread's edge is outside the own frame**: its start of `Z`
 pushes a run. -/
@@ -112,7 +115,7 @@ theorem cursor_push (rd : ByteReader) (hV : V₀.WF A rd) :
   · rfl
 
 /-- The trace from the cut after the call's start, at phase `del Y 0`:
-the call's free, then the other threads' edges. -/
+the call's free. -/
 theorem tailFree (rd : ByteReader) (hV : V₀.WF A rd) :
     SeqRD A Ψ Q₀ Q P tid (fun _ => 0) [] (.del 0x40 0) (σ₄ rd)
       [⟨true, fun _ => 0, fun _ => 0, σ₅ rd⟩] (.del 0x40 0) :=
@@ -130,51 +133,125 @@ theorem own_freeY (rd : ByteReader) (hV : V₀.WF A rd) :
   · have := (OwnDelFinish.frameAt h).1
     simp [σ₄] at this
 
+/-- After the other thread's start of `Z`, the call's exit at its run,
+moved to `1`, `Z`'s run left at `0`. -/
+def σ₈f (rd : ByteReader) : RunState :=
+  ⟨{ (σ₈ rd).g with dels := [⟨some (0x80, 0), [], none⟩] }, mine₁, fun _ => False, fun _ => False⟩
+
+theorem finY₈ (rd : ByteReader) : OwnDelFinish A tid 1 (σ₈ rd) (σ₈f rd) :=
+  .finish (.finish rfl rfl rfl rfl rfl rfl rfl rfl) ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- The trace from the cut before the other thread's start of `Z`: the
+start (a push), then the call's exit at the moved cursor. -/
+theorem tailFin (rd : ByteReader) (hV : V₀.WF A rd) :
+    SeqRD A Ψ Q₀ Q P tid (fun _ => 0) [] (.del 0x40 0) (σ₇ rd)
+      [⟨false, single 0x80, fun _ => 0, σ₈ rd⟩, ⟨true, fun _ => 0, fun _ => 0, σ₈f rd⟩]
+      (.base .idle) :=
+  .env (envStartZ rd hV) (.inr ⟨_, edgePush rd⟩) <|
+  .own (.inr (.inr (.inr ⟨0x40, 1, rfl, rfl, rfl, rfl, finY₈ rd⟩)))
+    (fun _ h => by simp [σ₈] at h) (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ₈] at hw)
+    (fun ⟨_, hw, _⟩ => by simp [GState.writers, σ₈] at hw) (.done _ _ _)
+
+/-- **The own edge after the push is at the moved cursor**: `SeqRD.delCursor`
+moves the call's run to `1`, and `SeqRD.ownFrame` at the cut after the push
+gives the call's exit at `1`, not at `0`, where `Z`'s run is. -/
+theorem cursor_own (rd : ByteReader) (hV : V₀.WF A rd) :
+    ∃ (ed : DelsEdit) (i₁ : Nat), ed.cursor 0 = some i₁ ∧ i₁ = 1 ∧
+      OwnDelFinish A tid i₁ (σ₈ rd) (σ₈f rd) := by
+  obtain ⟨ed, i₁, hc, -, hr, rest⟩ :=
+    SeqRD.delCursor (tailFin (Ψ := []) (Q₀ := T) (Q := T) (P := T) rd hV)
+      (show (σ₇ rd).g.dels[0]? = some e from rfl)
+  have h1 : i₁ = 1 := by
+    have hlen : i₁ < 2 := by
+      have := (List.getElem?_eq_some_iff.mp hr).1
+      simpa [σ₈] using this
+    rcases (show i₁ = 0 ∨ i₁ = 1 by omega) with rfl | rfl
+    · simp [σ₈, e] at hr
+    · rfl
+  subst h1
+  refine ⟨ed, 1, hc, rfl, ?_⟩
+  rcases SeqRD.ownFrame rest with ⟨_, -, rest'⟩ | ⟨h, -⟩
+  · cases rest'
+  · exact h
+
 /-- **Equal lists do not identify the erased run**: the other thread's
-finish at the boundary is no erase of the call's run `0`, leaves the list
-either erase would leave, and the call's run after it is the call's run
-before, at the edit's cursor. -/
+finish at the boundary is no erase of the call's run `0` and leaves the
+list either erase would leave; along the boundary's `SeqRD` run the call's
+run after it is the call's run before, at the edit's cursor, and every edit
+explaining the edge with a cursor is the erase at `1`, the cursor kept at
+`0`. -/
 theorem identity_boundary (rd : ByteReader) :
     (∀ φ₁, ¬ EnvE_RDAt tid (.erase 0) (.del 0x40 0) (σ₅ rd) (σ₆ rd) φ₁) ∧
       (σ₅ rd).g.dels.eraseIdx 0 = (σ₅ rd).g.dels.eraseIdx 1 ∧
-      ∃ (ed : DelsEdit) (i₁ : Nat), ed.cursor 0 = some i₁ ∧ (σ₆ rd).g.dels[i₁]? = some e := by
-  refine ⟨(boundary_erase0 (Ψ := []) (Q := T) (P := T) rd).2, ?_, ?_⟩
+      (∃ (ed : DelsEdit) (i₁ : Nat), ed.cursor 0 = some i₁ ∧
+        ed.Apply (σ₅ rd).g.dels (σ₆ rd).g.dels ∧ (σ₆ rd).g.dels[i₁]? = some e) ∧
+      ∀ (ed : DelsEdit) (i₁ : Nat), ed.cursor 0 = some i₁ → ed.Apply (σ₅ rd).g.dels (σ₆ rd).g.dels →
+        ed = .erase 1 ∧ i₁ = 0 := by
+  refine ⟨(boundary_erase0 (Ψ := []) (Q := T) (P := T) rd).2, ?_, ?_, ?_⟩
   · obtain ⟨h0, h1, -⟩ := boundary_same rd
     exact h0.trans h1.symm
-  · obtain ⟨ed, i₁, hc, -, hr, -⟩ :=
+  · obtain ⟨ed, i₁, hc, happ, hr, -⟩ :=
       SeqRD.delCursor (boundary_erase1 (Ψ := []) (Q₀ := T) (Q := T) (P := T) rd).2.2.2
         (show (σ₅ rd).g.dels[0]? = some e from rfl)
-    exact ⟨ed, i₁, hc, hr⟩
+    exact ⟨ed, i₁, hc, happ, hr⟩
+  · intro ed i₁ hc happ
+    cases ed with
+    | keep => simp [DelsEdit.Apply, σ₅, σ₆] at happ
+    | push =>
+      obtain ⟨r, h⟩ := happ
+      simp [σ₅, σ₆] at h
+    | touch j =>
+      obtain ⟨-, r, h⟩ := happ
+      have := congrArg List.length h
+      simp [σ₅, σ₆] at this
+    | erase j =>
+      obtain ⟨hj, -⟩ := happ
+      have hj2 : j < 2 := by
+        have := (List.getElem?_eq_some_iff.mp hj).1
+        simpa [σ₅] using this
+      rcases (show j = 0 ∨ j = 1 by omega) with rfl | rfl
+      · simp [DelsEdit.cursor] at hc
+      · simp [DelsEdit.cursor] at hc
+        exact ⟨rfl, hc.symm⟩
 
 end Seq
 
-/-! ## `OwnDelRun`'s run: the add after a passed test -/
+/-! ## `DelRecord`'s run: the add after a passed test -/
 
 section Rec
 
-open LeanObjectModelTests.OwnDelRun
+open LeanObjectModelTests.OwnDelRun LeanObjectModelTests.DelRecord
 
-/-- **The add after the passed test is not a fresh drop**: at the call's
-step after the other thread's split increment, the record open on the
-child `0xC0`, the step is `commit` at the count `LEAN_RC_STICKY_DROP`,
-which it makes `LEAN_RC_STICKY_DROP + 1`; a fresh `decRef` there would
-leave it. -/
+/-- **The add after the passed test is not a fresh drop**, on `DelRecord`'s
+sequenced run from entry (`prefixQ₃`): the call tests the child `0xC0` at
+`LEAN_RC_STICKY_DROP + 1`, the record opens, another thread's split
+increment (its test, then its landing) takes the count to
+`LEAN_RC_STICKY_DROP`, and the call's own edge from there (`tlCommit`, by
+`SeqRD.ownFrame`) is, by `OwnDelLoop.landing`, a `commit` at that count
+making it `LEAN_RC_STICKY_DROP + 1`; a fresh `decRef` there would not. -/
 theorem landing_sticky {rd : ByteReader} (hV : Va.WF A rd) :
-    (∃ ow, (m₅ rd).V.heap 0xC0 = some ow ∧ ow.1.rc = Layout.rcStickyDrop ∧
+    (∃ i' t' b k ow, (m₅ rd).V.heap 0xC0 = some ow ∧ ow.1.rc = Layout.rcStickyDrop ∧
+        OwnDelLoop A tid 0 (.commit i' t' b k 0xC0) (σ (m₅ rd)) (σ (m₆ rd)) ∧
         RcUpdate (fun rc => rc + 1) 0xC0 (m₅ rd).V (m₅ rd).rd (m₆ rd).V (m₆ rd).rd) ∧
       decRef Layout.rcStickyDrop ≠ some (Layout.rcStickyDrop + 1) := by
-  have hl : OwnDelLoop A tid 0 (.commit 0 tid 0x400 2 0xC0) (σ (m₅ rd)) (σ (m₆ rd)) :=
-    (runMT hV).2.2.2.2.2.1
+  obtain ⟨act, hl⟩ : ∃ act, OwnDelLoop A tid 0 act (σ (m₅ rd)) (σ (m₆ rd)) := by
+    rcases SeqRD.ownFrame (tlCommit (Ψ := []) (Q₀ := T) (Q := T) (P := T) hV) with
+      ⟨act, h, -⟩ | ⟨-, rest⟩
+    · exact ⟨act, h⟩
+    · cases rest
+  have h0 : (σ (m₅ rd)).g.V.heap 0xC0 = some (LeanObjectModelTests.RelySteps.box SD) := rfl
   refine ⟨?_, landing_not_decRef (Int.le_refl _)⟩
   rcases OwnDelLoop.landing hl
       (show (m₅ rd).dels[0]? = some ⟨some (0x400, 2), [], some (tid, 0xC0)⟩ from rfl) rfl with
-    ⟨_, _, _, _, ow, -, hwo, -, -, hup⟩ | ⟨_, _, _, _, _, he, -⟩
-  · refine ⟨ow, hwo, ?_, hup⟩
-    have h0 : (σ (m₅ rd)).g.V.heap 0xC0 = some (LeanObjectModelTests.RelySteps.box SD) := rfl
+    ⟨i', t', b, k, ow, hact, hwo, -, -, hup⟩ | ⟨_, _, _, _, ow, -, hwo, h1, -⟩
+  · subst hact
+    refine ⟨i', t', b, k, ow, hwo, ?_, hl, hup⟩
     rw [h0] at hwo
     cases hwo
     rfl
-  · cases he
+  · rw [h0] at hwo
+    cases hwo
+    exact absurd h1 (by decide)
 
 /-- **The commit writes the child's count word only**: its first byte
 changed, the byte after it kept (`DelStepAt.rd_off`). -/

@@ -4896,9 +4896,12 @@ and its exit are on main.
           own edges at the moving cursor (`LeanObjectModel/DelFrame.lean`).
           `OwnDelLoop.frameAt`, `OwnDelStart.frameAt`,
           `OwnDelFinish.frameAt`: what each own edge keeps and changes at
-          the call's run `i`, the bytes off its region kept
+          the call's run `i`, coarsely (the per-label effects are
+          DEL-CMP-ACCOUNT's), the bytes off its region kept
           (`DelAct.WritesAt`, `DelStepAt.rd_off`). `SeqRD.delCursor`:
-          another thread's edge moves the call's run to its edit's cursor.
+          another thread's edge moves the call's run to the cursor of the
+          edit `EnvE_RDAt` admits, which with equal runs need not be the
+          other thread's action's.
           `SeqRD.ownFrame`: an own edge at phase `del a i` is a loop step or
           the exit at `i`. `OwnDelLoop.landing`: the step at an open record
           is the add (`commit`, at any count in `(LEAN_RC_STUCK_ST, -1)`,
@@ -4907,9 +4910,11 @@ and its exit are on main.
           `decRef` does not add one, so the add after a passed test is not
           a fresh drop. Tests (`tests/LeanObjectModelTests/DelFrame.lean`), on
           runs reached from entry: the call's free beside another thread's
-          run, the cursor moved by a push, the own edge at the cursor, two
-          equal runs at the boundary told apart by the cursor, the add at
-          `LEAN_RC_STICKY_DROP`, and the commit's byte region.
+          run, the cursor moved by a push, the own edge at the cursor and,
+          after the push, at the moved cursor, two equal runs at the
+          boundary told apart by the cursor, the add at
+          `LEAN_RC_STICKY_DROP` after another thread's split increment, and
+          the commit's byte region.
         - DEL-CMP-ACCOUNT (open; owner: DEL-INTERLEAVED): exact accounting
           over the window, by source snapshot, slot event and allocation
           lifetime: what each of the call's landings drops, the hand-off in

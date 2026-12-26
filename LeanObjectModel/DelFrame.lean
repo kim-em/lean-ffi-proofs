@@ -51,11 +51,13 @@ variable {A : AddrProfile}
 
 /-- **The bytes a deletion step of label `act` may write** (not trusted):
 read off `DelStepAt`'s byte premises (`DelStepAt.rd_off`). The start's root
-count word; `plainLive`'s and `commit`'s child count word; `finalST`'s and
+count word unless the root's count in `V` is `1` (`lean_dec_ref_cold`'s
+test `lean_internal_get_rc(o) != 1`, object.cpp:472, skips the
+`fetch_add`, and the start keeps every byte); `plainLive`'s and `commit`'s child count word; `finalST`'s and
 `finalMT`'s six-byte link at the child; `free`'s block of the freed object in
 the view `V`; nothing at `skip`, `check`, `pop` and `finish`. -/
 def DelAct.WritesAt : DelAct → AllocView → Nat → Prop
-  | .start _ a, _, x => a ≤ x ∧ x < a + 4
+  | .start _ a, V, x => (∃ o, V.heap a = some o ∧ o.1.rc ≠ 1) ∧ a ≤ x ∧ x < a + 4
   | .plainLive _ _ _ _ w, _, x => w ≤ x ∧ x < w + 4
   | .commit _ _ _ _ w, _, x => w ≤ x ∧ x < w + 4
   | .finalST _ _ _ _ w, _, x => w ≤ x ∧ x < w + 6
@@ -71,9 +73,13 @@ def DelAct.WritesAt : DelAct → AllocView → Nat → Prop
 theorem DelStepAt.rd_off {act : DelAct} {c : Nat → Nat} {s s' : GState}
     (h : DelStepAt A act c s s') {x : Nat} (hx : ¬ act.WritesAt s.V x) : s'.rd x = s.rd x := by
   cases h with
-  | start _ _ _ _ _ _ _ _ _ _ hw =>
-    simp only [DelAct.WritesAt] at hx
-    exact hw x (by omega)
+  | @start _ _ _ _ o ho _ _ _ _ _ _ _ _ _ hw _ h1 =>
+    by_cases hrc : o.1.rc = 1
+    · rw [h1 hrc]
+    · simp only [DelAct.WritesAt] at hx
+      exact hw x (by
+        refine Classical.byContradiction fun hn => hx ⟨⟨o, ho, hrc⟩, ?_⟩
+        omega)
   | plainLive _ _ _ _ _ _ _ _ _ hup =>
     simp only [DelAct.WritesAt] at hx
     obtain ⟨_, _, _, hw, -⟩ := hup
@@ -103,14 +109,17 @@ theorem DelStepAt.rd_off {act : DelAct} {c : Nat → Nat} {s s' : GState}
 /-! ## The frame of one own edge at the run's index -/
 
 /-- **What a loop step at the run's index `i` keeps and changes** (not
-trusted), `OwnDelLoop.frameStep` at any index: `held`, the pending blocks,
-the operations in flight, the raw and reserved blocks, the call's
-references and tokens kept, the markings unmarked; the deletion list set at
-`i` only; the heap kept, or one object's count set, or the active object
-freed (its blocks dropped, out of `D`); `D` gaining at most the slot's
-child; the ledger extended by entries about one slot (its `stale` edge and
-possibly a skipped drop of its child), or filtered by the freed source; and
-every byte off the step's region kept. -/
+trusted), a coarse frame at any index: `held`, the pending blocks, the
+operations in flight, the raw and reserved blocks, the call's references and
+tokens kept, the markings unmarked; the deletion list set at `i` only; the
+heap kept or one object's count set, the blocks kept, `D` gaining at most
+one object, and at most two ledger entries added, each a `stale` edge from
+one `b` to one `w` or a skipped drop of that `w`; or the object of a `free`
+label freed (its blocks dropped, out of `D`) and the ledger filtered by it as
+a source; and every byte off the step's region kept. It does not relate the
+run before and after (`OwnDelLoop.frameStep` does, at index `0`), nor tie
+`b` and `w` to the label's active object and child: the per-label effects
+are the accounting's. -/
 theorem OwnDelLoop.frameAt {tid i : Nat} {act : DelAct} {s s₁ : RunState}
     (h : OwnDelLoop A tid i act s s₁) :
     s₁.g.held = s.g.held ∧ s₁.g.V.pending = s.g.V.pending ∧ s₁.g.pend = s.g.pend ∧
@@ -121,9 +130,9 @@ theorem OwnDelLoop.frameAt {tid i : Nat} {act : DelAct} {s s₁ : RunState}
       ((s₁.g.V.blocks = s.g.V.blocks ∧
           (s₁.g.V.heap = s.g.V.heap ∨ ∃ w f, s₁.g.V.heap = s.g.V.heap.setRc w f) ∧
           ((s₁.g.D = s.g.D) ∨ ∃ w, s₁.g.D = w :: s.g.D) ∧
-          ∃ b w, ∃ added, s₁.g.L = s.g.L ++ added ∧
+          ∃ b w, ∃ added, s₁.g.L = s.g.L ++ added ∧ added.length ≤ 2 ∧
             ∀ y ∈ added, y = .stale b w ∨ y = .skippedDrop w) ∨
-        ∃ b, s₁.g.V.heap = s.g.V.heap.erase b ∧
+        ∃ b, (∃ i' t', act = .free i' t' b) ∧ s₁.g.V.heap = s.g.V.heap.erase b ∧
           s₁.g.V.blocks = s.g.V.blocks.filter (fun q => q.1 ≠ b) ∧ s₁.g.D = s.g.D.erase b ∧
           s₁.g.L = s.g.L.filter (fun y => y.src ≠ some b)) ∧
       ∀ x, ¬ act.WritesAt s.g.V x → s₁.g.rd x = s.g.rd x := by
@@ -169,22 +178,22 @@ theorem OwnDelLoop.frameAt {tid i : Nat} {act : DelAct} {s s₁ : RunState}
     | finish => simp [DelAct.isLoop] at hloop
     | @plainLive _ _ _ _ b _ w _ _ _ _ _ _ _ _ _ _ _ _ hup _ hD hL =>
       obtain ⟨_, _, e, -⟩ := hup
-      exact .inl ⟨by rw [e], .inr ⟨w, _, by rw [e]⟩, .inl hD, b, w, [.stale b w], hL,
+      exact .inl ⟨by rw [e], .inr ⟨w, _, by rw [e]⟩, .inl hD, b, w, [.stale b w], hL, by simp,
         fun y hy => .inl (List.mem_singleton.mp hy)⟩
     | @commit _ _ _ _ b _ w _ _ _ _ _ _ _ _ _ _ _ _ _ hup _ hD hL =>
       obtain ⟨_, _, e, -⟩ := hup
-      exact .inl ⟨by rw [e], .inr ⟨w, _, by rw [e]⟩, .inl hD, b, w, [.stale b w], hL,
+      exact .inl ⟨by rw [e], .inr ⟨w, _, by rw [e]⟩, .inl hD, b, w, [.stale b w], hL, by simp,
         fun y hy => .inl (List.mem_singleton.mp hy)⟩
     | @finalST _ _ _ _ b _ w _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hV _ _ _ hD hL =>
-      exact .inl ⟨by rw [hV], .inl (by rw [hV]), .inr ⟨w, hD⟩, b, w, [.stale b w], hL,
+      exact .inl ⟨by rw [hV], .inl (by rw [hV]), .inr ⟨w, hD⟩, b, w, [.stale b w], hL, by simp,
         fun y hy => .inl (List.mem_singleton.mp hy)⟩
     | @finalMT _ _ _ _ b _ w _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hV _ _ _ hD hL =>
-      exact .inl ⟨by rw [hV], .inl (by rw [hV]), .inr ⟨w, hD⟩, b, w, [.stale b w], hL,
+      exact .inl ⟨by rw [hV], .inl (by rw [hV]), .inr ⟨w, hD⟩, b, w, [.stale b w], hL, by simp,
         fun y hy => .inl (List.mem_singleton.mp hy)⟩
     | @skip _ _ _ _ b _ w _ o ow _ _ _ _ _ _ _ _ _ _ _ _ _ hV _ _ hD hL =>
       refine .inl ⟨by rw [hV], .inl (by rw [hV]), .inl hD, b, w,
         (if (rawCount ow.1.rc).isSome then [.skippedDrop w] else []) ++ [.stale b w],
-        by rw [hL, List.append_assoc], fun y hy => ?_⟩
+        by rw [hL, List.append_assoc], by split <;> simp, fun y hy => ?_⟩
       simp only [List.mem_append, List.mem_singleton] at hy
       rcases hy with hy | hy
       · split at hy
@@ -193,13 +202,13 @@ theorem OwnDelLoop.frameAt {tid i : Nat} {act : DelAct} {s s₁ : RunState}
       · exact .inl hy
     | @check _ _ _ _ b _ w _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hV _ _ hL hD =>
       exact .inl ⟨by rw [hV], .inl (by rw [hV]), .inl hD, b, w, [], by rw [hL, List.append_nil],
-        fun y hy => by cases hy⟩
+        by simp, fun y hy => by cases hy⟩
     | @pop _ _ _ _ _ _ _ _ _ _ _ _ hV _ _ hL hD =>
       exact .inl ⟨by rw [hV], .inl (by rw [hV]), .inl hD, 0, 0, [], by rw [hL, List.append_nil],
-        fun y hy => by cases hy⟩
+        by simp, fun y hy => by cases hy⟩
     | @free _ _ _ _ b _ _ _ _ _ _ _ _ _ _ _ hfree _ hD hL =>
       obtain ⟨_, _, _, _, e, -⟩ := hfree
-      exact .inr ⟨b, by rw [e]; rfl, by rw [e]; rfl, hD, hL⟩
+      exact .inr ⟨b, ⟨_, _, rfl⟩, by rw [e]; rfl, by rw [e]; rfl, hD, hL⟩
 
 /-- **What the start keeps and changes** (not trusted): the run pushed at
 the front of the deletion list, the root on `D`, the root's reference
@@ -239,10 +248,13 @@ variable {Ψ : RetPolicy} {Q₀ Q P : Nat → Prop} {tid : Nat} {hf : Nat → Na
 /-- **Another thread's edge moves the call's run with its cursor** (not
 trusted): a `SeqRD` trace from a cut at phase `del a i` whose run at `i` is
 `r`, starting with another thread's edge: the phase after the edge is
-`del a i₁` for the cursor `i₁` of the edge's edit, the run at `i₁` after it is
-`r`, and the rest of the trace is a `SeqRD` trace from there. Splitting a
-trace at any cut (`GRunS.SeqOn.append_iff`) applies it at every edge of
-another thread's. -/
+`del a i₁` for the cursor `i₁` of an edit the edge admits (`EnvE_RDAt`), the
+run at `i₁` after it is `r`, and the rest of the trace is a `SeqRD` trace
+from there. The edit is the one the sequencing relation carries, which need
+not be the edit of the other thread's action: with equal runs on both sides
+of the call's, two erases leave the same list at different cursors, and the
+trace's phase fixes which one. Splitting a trace at any cut
+(`GRunS.SeqOn.append_iff`) applies it at every edge of another thread's. -/
 theorem SeqRD.delCursor {W : List Nat} {φₑ : PhaseRD} {u u₁ : RunState} {post : List RunStep}
     {c p : Nat → Nat} {a i : Nat} {r : DelRun}
     (h : SeqRD A Ψ Q₀ Q P tid hf W (.del a i) u (⟨false, c, p, u₁⟩ :: post) φₑ)
@@ -331,8 +343,10 @@ theorem OwnDelLoop.landing {tid i t w : Nat} {act : DelAct} {r : DelRun} {s s₁
     exact .inr ⟨_, _, b, k, ow, rfl, hwo, h1, hV, hD⟩
 
 /-- **The add is not a fresh drop at or below `LEAN_RC_STICKY_DROP`**: at
-such a count `decRef` leaves the count, while the landing after a passed
-test (`OwnDelLoop.landing`) makes it `rc + 1`. -/
+such a count `decRef` does not return `rc + 1` (it leaves the count,
+`decRef_skip`). The landing after a passed test (`OwnDelLoop.landing`)
+makes a count in `(LEAN_RC_STUCK_ST, -1)` `rc + 1`, so on
+`(LEAN_RC_STUCK_ST, LEAN_RC_STICKY_DROP]` it is no fresh drop. -/
 theorem landing_not_decRef {rc : Int} (hrc : rc ≤ Layout.rcStickyDrop) :
     decRef rc ≠ some (rc + 1) := by
   have hs : Layout.rcStickyDrop < 0 := by decide
