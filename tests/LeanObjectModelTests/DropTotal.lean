@@ -28,7 +28,8 @@ import LeanObjectModelTests.GetSplit
   move at `-2`, leave at `2` (`cold_arms`), the last why the theorem has
   no premise on the root's count.
 - **The outcomes that delete nothing**: at a box at `-2` the outcome
-  writes `-1` (`outcome_move`); at `2` it leaves the view and the bytes
+  moves the count to `-1`, writing `-1` into its count word and no other
+  byte (`outcome_move`); at `2` it leaves the view and the bytes
   (`outcome_leave`).
 - **Each premise of `Deletion.exists_of_globalCount` is needed**:
   - the global count (`N₀`): `a → [c, c]`, both at `-1`, no ledger entry;
@@ -182,17 +183,20 @@ theorem pre_leave : DropPreGlobal .aarch64_va48 (heldOf [(0x40, 2)]) (heldOf [(0
   pre_box 2 (by unfold RcRange; decide) (by decide) (by decide) (by decide)
 
 /-- **At `-2` the outcome moves the count to `-1`**: it exists, and every
-such outcome has the box at `-1`. -/
+such outcome has the box at `-1`, its count word holding `-1`, and no
+other byte written. -/
 theorem outcome_move : (∃ V' rd', DecRefCold 0x40 (Vw (-2) gx0) (rdR (-2)) (.ok (V', rd'))) ∧
     ∀ V' rd', DecRefCold 0x40 (Vw (-2) gx0) (rdR (-2)) (.ok (V', rd')) →
-      V'.heap 0x40 = some (RelySteps.box (-1)) := by
+      V'.heap 0x40 = some (RelySteps.box (-1)) ∧ BytesAt rd' 0x40 (rcBytes (-1)) ∧
+        WritesOnly (rdR (-2)) rd' 0x40 4 := by
   refine ⟨pre_move.exists_decRefCold, fun V' rd' h => ?_⟩
   obtain ⟨o, ho, h⟩ := h
   cases ho
   rw [show decRefCold (RelySteps.box (-2)).1.rc = some (-1) by decide] at h
   simp only [show ((-1 : Int) = (RelySteps.box (-2)).1.rc) = False by decide, ite_false] at h
-  obtain ⟨o', ho', rfl, -, -⟩ := h
+  obtain ⟨o', ho', rfl, hw, hb⟩ := h
   cases ho'
+  refine ⟨?_, hb, hw⟩
   show (Vw (-2) gx0).heap.setRc 0x40 (-1) 0x40 = _
   rw [setRc_Vw]; rfl
 

@@ -11,7 +11,12 @@ public import LeanObjectModel.DropGlobal
 
 `lean_dec_ref_cold` (object.cpp:469-484) either leaves the count, moves it,
 or runs the deletion worklist (object.cpp:317-353, 433-484) to its end. Two
-theorems say it always returns, over the global invariant:
+theorems say the model's drop always has an outcome, over the global
+invariant. They are about the model (`delLoop`, `DecRefCold`), not the C
+worklist: the first's premises admit, for example, the final drop of a
+task, which the runtime hands to `deactivate_task` (object.cpp:417-419)
+instead, and which the drop's domain excludes (`DropFrees`, as `DropPre`
+does).
 
 - `Deletion.exists_of_globalCount`: from the global count (`GlobalCount`),
   the drop's ledger condition (`DropLedgerOK`), a held reference to the
@@ -26,9 +31,11 @@ theorems say it always returns, over the global invariant:
   conversion to `DecRef`'s). That is the model's totality, not the
   runtime's: a direct call of the pinned `lean_dec_ref_cold` on a
   single-threaded count above `1` reaches `lean_is_never_freed`
-  (object.cpp:472-473), whose `assert(!lean_is_st(o))` (lean.h:694-697)
-  stops it in a build with assertions, and the runtime contract excludes
-  that call (PLAN.md's `lean_dec_ref_cold` row; `DecRefColdPre`).
+  (object.cpp:472-473), whose `assert(!lean_is_st(o))` (lean.h:695)
+  stops it in a build with assertions; without them the unsigned
+  comparison (lean.h:696) holds and the call returns without a write
+  (object.cpp:474). The runtime contract excludes that call in every
+  build (PLAN.md's `lean_dec_ref_cold` row; `DecRefColdPre`).
 
 The proof of the first is a forward simulation of `delLoop`. At each point
 of the loop, the drops paid to an object `c` are one per reference from the
@@ -365,10 +372,13 @@ theorem run_sim (hG : GlobalCount H held L D) (hL : DropLedgerOK L H a) (hheld :
 a held reference to `a` (so `a` is live, `GlobalCount.held_live`) at its
 final drop (`decRef` frees it), whose ledger
 has no entry about what the drop can exhaust but `stale` edges from what it
-cannot (`DropLedgerOK`), runs `lean_dec_ref_cold`'s deletion worklist to its
-end (`delLoop`, within the support's length of iterations): a `Deletion`
-of `a`. The survivors' counts are those after one drop per reference from
-the freed objects. -/
+cannot (`DropLedgerOK`), runs the model of `lean_dec_ref_cold`'s deletion
+worklist to its end (`delLoop`, within the support's length of
+iterations): a `Deletion` of `a`. The survivors' counts are those after one
+drop per reference from the freed objects. This is the model's loop: the
+premises admit objects the C worklist does not free through it (a task
+goes to `deactivate_task`, object.cpp:417-419), which the drop's domain
+excludes (`DropFrees`, as `DropPre` does). -/
 theorem Deletion.exists_of_globalCount (hG : GlobalCount H held L D) (hL : DropLedgerOK L H a)
     (hheld : 1 ≤ held a) (hzero : ∀ o, H a = some o → decRef o.1.rc = none) :
     ∃ F H', Deletion H a F H' := by
@@ -432,17 +442,21 @@ theorem decN_fix {rc : Int} (h : decRef rc = some rc) : ∀ k, decN rc k = some 
 
 /-- **`lean_dec_ref_cold` returns in its domain** (not trusted): from the
 drop's domain over the global invariant (`DropPreGlobal`), `DecRefCold` has
-an `.ok` outcome, at every count of the root (in the model: a direct call
-of the runtime's on a single-threaded count above `1` is outside its
-contract, `DecRefColdPre`, and asserts, lean.h:694-697). At a count it
-leaves (persistent, sticky, frozen, or single-threaded above `1`) the view
-and bytes are unchanged; at one it moves (`rc + 1` in the multi-threaded band)
-the root's count word is written (`DropCountWords`); at `1` or `-1` the
-deletion runs (`Deletion.exists_of_globalCount`), and the bytes are the
-old ones with each changed survivor's count word written: each such
+an `.ok` outcome, at every count of the root. This is the model's
+totality: a direct call of the runtime's on a single-threaded count above
+`1` is outside its contract in every build (`DecRefColdPre`), asserts in a
+build with assertions (lean.h:695), and without them returns without a
+write (object.cpp:474). At a count it leaves (persistent, sticky, frozen,
+or single-threaded above `1`) the view and bytes are unchanged; at one it
+moves (`rc + 1` in the multi-threaded band) the root's count word is
+written (`DropCountWords`); at `1` or `-1` the deletion runs
+(`Deletion.exists_of_globalCount`). There the outcome the proof chooses has
+the old bytes with each changed survivor's count word written: each such
 survivor is a reference of a freed object (`DropTouches`), so its word is
 readable and apart from every other object (`DropCountWords`), and the
-words are disjoint. -/
+words are disjoint. `DeletionBytes` itself, which callers get, fixes only
+the bytes outside the freed objects' extents and blocks and the changed
+count words; the freed storage's bytes are unconstrained. -/
 theorem DropPreGlobal.exists_decRefCold (pre : DropPreGlobal A held own L D a V rd) :
     ∃ V' rd', DecRefCold a V rd (.ok (V', rd')) := by
   obtain ⟨hinv, hown, hown_a, hL, hcw, -⟩ := pre

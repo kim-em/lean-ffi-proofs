@@ -4850,8 +4850,13 @@ and its exit are on main.
         stays with the conversion to `DecRef`
         (`DropPreGlobal.decRefCold_skips`). This is the model's totality:
         the runtime's direct call on a single-threaded count above `1` is
-        outside its contract (`DecRefColdPre`) and asserts
-        (`lean_is_never_freed`, lean.h:694-697). The
+        outside its contract in every build (`DecRefColdPre`); it asserts
+        in a build with assertions (`lean_is_never_freed`, lean.h:695) and
+        otherwise returns without a write (object.cpp:474). Both theorems
+        are about the model's loop, not the C worklist: the first's
+        premises admit a final drop of a task, which the runtime hands to
+        `deactivate_task` (object.cpp:417-419) and the second's domain
+        excludes (`DropFrees`, as `DropPre` does). The
         proof simulates `delLoop` slot by slot (`scan_sim`, `run_sim`),
         the drops paid to each object counted per scanned slot, and
         bounds them by the count (`dropBudget`), so no object is queued
